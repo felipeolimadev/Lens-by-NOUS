@@ -4,6 +4,7 @@ package com.nous.camera.core.model
  * Etapas atômicas possíveis no pipeline de revelação computacional.
  */
 enum class OperationType(val displayTitle: String) {
+    ADAPTIVE_PHOTO_RETOUCH("Revelação AdaptivePhotoNet"),
     EXPOSURE_CURVE_RECOVERY("Curva tonal e exposição"),
     PORTRAIT_SELECTIVE_FILL("Preenchimento facial"),
     WHITE_BALANCE_NEUTRALIZATION("Balanço de branco"),

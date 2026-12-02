@@ -26,6 +26,7 @@ import com.nous.camera.engine.decision.DecisionEngine
 import com.nous.camera.engine.modelhub.HuggingFaceModelRepository
 import com.nous.camera.engine.quality.DefaultQualityValidator
 import com.nous.camera.engine.router.DefaultEnhancementRouter
+import com.nous.camera.engine.router.AdaptivePhotoNetRunner
 import com.nous.camera.engine.router.LiteRtVdsrDetailRunner
 import com.nous.camera.engine.router.LiteRtZeroDceRunner
 import com.nous.camera.feature.camera.CameraViewModel
@@ -68,6 +69,7 @@ class AppContainer(context: Context) {
             context = appContext,
             onBeforeDelete = { modelId ->
                 when (modelId) {
+                    NeuralModelId.ADAPTIVE_PHOTO_NET_INT8 -> adaptivePhotoNetRunner.invalidateLoadedModel()
                     NeuralModelId.ZERO_DCE_FP16 -> zeroDceRunner.invalidateLoadedModel()
                     NeuralModelId.VDSR_DETAIL_FP16 -> vdsrRunner.invalidateLoadedModel()
                     NeuralModelId.U2NET_MATTING_FP16 -> subjectSegmenter.invalidateLoadedModel()
@@ -78,6 +80,14 @@ class AppContainer(context: Context) {
 
     val faceAnalyzer: MlKitFaceAnalyzer by lazy {
         MlKitFaceAnalyzer()
+    }
+
+    val adaptivePhotoNetRunner: AdaptivePhotoNetRunner by lazy {
+        AdaptivePhotoNetRunner(
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.ADAPTIVE_PHOTO_NET_INT8)
+            },
+        )
     }
 
     val subjectSegmenter: LiteRtSubjectSegmenter by lazy {
@@ -93,6 +103,7 @@ class AppContainer(context: Context) {
         DefaultImageAnalyzer(
             faceAnalyzer = faceAnalyzer,
             subjectSegmenter = subjectSegmenter,
+            adaptivePhotoNetRunner = adaptivePhotoNetRunner,
         )
     }
 

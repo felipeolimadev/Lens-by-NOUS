@@ -60,6 +60,30 @@ data class SubjectMask(
 }
 
 /**
+ * Interpreted output from AdaptivePhotoNet. The neural model predicts these
+ * adjustments from a 224x224 preview; the native-resolution renderer applies them.
+ */
+data class AdaptivePhotoRecipe(
+    val styleId: Int,
+    val parameters: List<Float>,
+    val sceneProbabilities: List<Float>,
+) {
+    init {
+        require(styleId in 0..5)
+        require(parameters.size == PARAMETER_COUNT)
+        require(sceneProbabilities.size == SCENE_COUNT)
+        require(parameters.all(Float::isFinite) && sceneProbabilities.all(Float::isFinite))
+    }
+
+    operator fun get(index: Int): Float = parameters[index]
+
+    companion object {
+        const val PARAMETER_COUNT = 21
+        const val SCENE_COUNT = 10
+    }
+}
+
+/**
  * Leitura leve de cena gerada no visor em baixa resolução (~4 fps).
  */
 data class LiveSceneHint(
@@ -95,6 +119,7 @@ data class ImageDiagnosis(
     val analysisDurationMs: Long,
     val midtoneStdDev: Float = 0.22f,
     val subjectMask: SubjectMask? = null,
+    val adaptivePhotoRecipe: AdaptivePhotoRecipe? = null,
 ) {
     val hasPortrait: Boolean get() = faces.isNotEmpty()
     val minFaceLuminance: Float? get() = faces.minOfOrNull { it.faceLuminance }

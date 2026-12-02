@@ -8,6 +8,7 @@ import com.nous.camera.core.model.LiveSceneHint
 import com.nous.camera.core.model.NormalizedRect
 import com.nous.camera.core.model.SceneProfile
 import com.nous.camera.core.model.pipeline.ImageAnalyzer
+import com.nous.camera.engine.router.AdaptivePhotoNetRunner
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -23,6 +24,7 @@ import kotlinx.coroutines.withContext
 class DefaultImageAnalyzer(
     private val faceAnalyzer: MlKitFaceAnalyzer = MlKitFaceAnalyzer(),
     private val subjectSegmenter: LiteRtSubjectSegmenter = LiteRtSubjectSegmenter(),
+    private val adaptivePhotoNetRunner: AdaptivePhotoNetRunner? = null,
 ) : ImageAnalyzer, AutoCloseable {
 
     override suspend fun analyze(bitmap: Bitmap): ImageDiagnosis = withContext(Dispatchers.Default) {
@@ -87,6 +89,15 @@ class DefaultImageAnalyzer(
                 isIntentionalLowKeyNight = isIntentionalLowKeyNight,
             )
 
+            val adaptiveRecipe = if (isIntentionalLowKeyNight) {
+                null
+            } else {
+                adaptivePhotoNetRunner?.estimateRecipe(
+                    bitmap = proxyBitmap,
+                    portrait = faces.isNotEmpty(),
+                )
+            }
+
             val durationMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
 
             ImageDiagnosis(
@@ -110,6 +121,7 @@ class DefaultImageAnalyzer(
                 analysisDurationMs = durationMs,
                 midtoneStdDev = metrics.midtoneStdDev,
                 subjectMask = subjectMask,
+                adaptivePhotoRecipe = adaptiveRecipe,
             )
         } finally {
             if (shouldScale && proxyBitmap !== bitmap && !proxyBitmap.isRecycled) {

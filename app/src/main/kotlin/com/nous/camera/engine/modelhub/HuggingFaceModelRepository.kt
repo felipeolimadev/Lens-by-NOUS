@@ -3,6 +3,7 @@ package com.nous.camera.engine.modelhub
 import android.content.Context
 import com.nous.camera.core.model.ModelInstallState
 import com.nous.camera.core.model.NeuralModelId
+import com.nous.camera.core.model.NeuralModelFormat
 import com.nous.camera.core.model.NeuralModelItemState
 import com.nous.camera.core.model.NeuralModelSpec
 import com.nous.camera.core.model.NousModelCatalog
@@ -164,7 +165,14 @@ class HuggingFaceModelRepository(
     }
 
     private fun isValidInstalledFile(file: File, spec: NeuralModelSpec): Boolean =
-        file.isFile && file.length() == spec.sizeBytes && hasValidTfl3Magic(file)
+        file.isFile && file.length() == spec.sizeBytes && isValidModelHeader(file, spec)
+
+    private fun isValidModelHeader(file: File, spec: NeuralModelSpec): Boolean = when (spec.format) {
+        NeuralModelFormat.TFLITE -> hasValidTfl3Magic(file)
+        // ONNX uses protobuf and has no fixed magic. SHA-256 protects downloads;
+        // ONNX Runtime validates the graph when the inference session is opened.
+        NeuralModelFormat.ONNX -> file.length() >= MIN_ONNX_BYTES
+    }
 
     private fun hasValidTfl3Magic(file: File): Boolean {
         return runCatching {
@@ -233,7 +241,7 @@ class HuggingFaceModelRepository(
                 throw IOException("Verificação SHA-256 falhou para ${spec.title}.")
             }
 
-            if (!hasValidTfl3Magic(partFile)) {
+            if (!isValidModelHeader(partFile, spec)) {
                 throw IOException("Arquivo baixado não possui assinatura TFL3 válida.")
             }
         } finally {
@@ -357,6 +365,7 @@ class HuggingFaceModelRepository(
         private const val MODELS_SUBDIR = "models"
         private const val XNNPACK_CACHE_SUFFIX = ".xnnpack_cache"
         private const val TFL3_HEADER_BYTES = 8
+        private const val MIN_ONNX_BYTES = 1_024L
         private const val STREAM_BUFFER_BYTES = 32 * 1024
         private const val PROGRESS_THROTTLE_MS = 80L
         private const val CONNECT_TIMEOUT_MS = 20_000

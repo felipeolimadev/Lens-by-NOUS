@@ -61,6 +61,29 @@ class DecisionEngine(
 ) {
 
     fun createPlan(diagnosis: ImageDiagnosis): EnhancementPlan {
+        val adaptiveRecipe = diagnosis.adaptivePhotoRecipe
+        if (adaptiveRecipe != null && !diagnosis.isIntentionalLowKeyNight) {
+            val applied = PlannedOperation(
+                type = OperationType.ADAPTIVE_PHOTO_RETOUCH,
+                strength = 1f,
+                rationale = "AdaptivePhotoNet analisou a miniatura e propôs uma receita aplicada à imagem original em resolução nativa.",
+            )
+            return EnhancementPlan(
+                sceneProfile = diagnosis.sceneProfile,
+                summaryLabel = "Revelação adaptativa: receita ${if (adaptiveRecipe.styleId == 3) "Retrato" else "Natural"}",
+                isAlreadyBalanced = false,
+                operations = listOf(applied),
+                skipped = OperationType.entries
+                    .filter { it != OperationType.ADAPTIVE_PHOTO_RETOUCH }
+                    .map { op ->
+                        SkippedOperation(
+                            type = op,
+                            reason = "A receita adaptativa reúne os ajustes globais de exposição, tom e cor em uma única etapa.",
+                        )
+                    },
+            )
+        }
+
         if (isAlreadyBalanced(diagnosis)) {
             val skippedAll = OperationType.entries.map { op ->
                 SkippedOperation(

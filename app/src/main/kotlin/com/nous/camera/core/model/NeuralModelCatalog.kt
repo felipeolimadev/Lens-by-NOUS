@@ -4,6 +4,7 @@ package com.nous.camera.core.model
  * Identificadores oficiais dos modelos neurais LiteRT baixados sob demanda via Hugging Face.
  */
 enum class NeuralModelId(val fileName: String) {
+    ADAPTIVE_PHOTO_NET_INT8("adaptive_photo_mobile_int8_qdq.onnx"),
     ZERO_DCE_FP16("zerodce_512_fp16.tflite"),
     VDSR_DETAIL_FP16("vdsr_256_fp16.tflite"),
     U2NET_MATTING_FP16("u2net_fp16.tflite"),
@@ -21,15 +22,29 @@ data class NeuralModelSpec(
     val sizeBytes: Long,
     val roleSummary: String,
     val isEssential: Boolean,
+    val format: NeuralModelFormat = NeuralModelFormat.TFLITE,
 ) {
     val fileName: String get() = id.fileName
 }
+
+enum class NeuralModelFormat { TFLITE, ONNX }
 
 /**
  * Catálogo fechado de modelos LiteRT compatíveis com GPU/CPU no dispositivo.
  */
 object NousModelCatalog {
     val entries: List<NeuralModelSpec> = listOf(
+        NeuralModelSpec(
+            id = NeuralModelId.ADAPTIVE_PHOTO_NET_INT8,
+            title = "AdaptivePhotoNet Natural/Portrait INT8",
+            repoId = "Phitran21/AdaptivePhotoNet-6M-ONNX",
+            downloadUrl = "https://huggingface.co/Phitran21/AdaptivePhotoNet-6M-ONNX/resolve/main/adaptive_photo_mobile_int8_qdq.onnx",
+            sha256 = "ebfd37c2e672e06782be31b80f4eec73f3a4772bcae5d435c208cb297d82a95d",
+            sizeBytes = 6_640_886L,
+            roleSummary = "Analisa miniatura 224x224 e prevê 21 ajustes fotográficos para aplicação determinística em resolução nativa. Licença do projeto: Apache-2.0.",
+            isEssential = false,
+            format = NeuralModelFormat.ONNX,
+        ),
         NeuralModelSpec(
             id = NeuralModelId.ZERO_DCE_FP16,
             title = "Zero-DCE++ Tonal FP16",

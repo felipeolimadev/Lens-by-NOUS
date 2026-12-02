@@ -20,6 +20,7 @@ class DefaultEnhancementRouter(
     private val zeroDceRunner: LiteRtZeroDceRunner,
     private val processor: NativeResolutionProcessor = NativeResolutionProcessor(),
     private val vdsrRunner: LiteRtVdsrDetailRunner? = null,
+    private val adaptivePhotoRetouchProcessor: AdaptivePhotoRetouchProcessor = AdaptivePhotoRetouchProcessor(),
 ) : EnhancementRouter {
 
     override suspend fun process(
@@ -48,6 +49,20 @@ class DefaultEnhancementRouter(
 
         for (op in plan.operations) {
             when (op.type) {
+                OperationType.ADAPTIVE_PHOTO_RETOUCH -> {
+                    val recipe = diagnosis.adaptivePhotoRecipe
+                    if (recipe != null) {
+                        adaptivePhotoRetouchProcessor.apply(
+                            argb = argb,
+                            width = width,
+                            height = height,
+                            recipe = recipe,
+                            intensity = op.strength,
+                        )
+                        activeAccelerator = "AdaptivePhotoNet ONNX Runtime CPU"
+                    }
+                }
+
                 OperationType.EXPOSURE_CURVE_RECOVERY -> {
                     val isOverexposed = diagnosis.highlightClipRatio >= 0.04f ||
                         diagnosis.meanLuminance > 0.76f

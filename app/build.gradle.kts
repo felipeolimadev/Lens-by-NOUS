@@ -57,6 +57,10 @@ android {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 
@@ -117,6 +121,7 @@ dependencies {
     implementation(libs.opencv)
     implementation(libs.litert)
     implementation(libs.litert.gpu)
+    implementation(libs.onnxruntime.android)
     implementation(libs.coil.compose)
 
     testImplementation(libs.junit)

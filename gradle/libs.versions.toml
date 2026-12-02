@@ -19,6 +19,7 @@ camerax = "1.5.1"
 mlkitFaceDetection = "16.1.7"
 opencv = "4.10.0"
 litert = "2.3.0"
+onnxRuntime = "1.32.0"
 coil = "3.6.0"
 junit = "4.13.2"
 truth = "1.4.4"
@@ -68,6 +69,7 @@ mlkit-face-detection = { group = "com.google.mlkit", name = "face-detection", ve
 opencv = { group = "org.opencv", name = "opencv", version.ref = "opencv" }
 litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
 litert-gpu = { group = "com.google.ai.edge.litert", name = "litert-gpu", version.ref = "litert" }
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxRuntime" }
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
