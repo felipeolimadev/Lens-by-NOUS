@@ -36,6 +36,8 @@ class AdaptivePhotoRetouchProcessor {
         val vibrance = recipe[14].coerceIn(-1f, 1f) * amount * VIBRANCE_RANGE
         val fade = recipe[15].coerceIn(0f, 1f) * amount * FADE_RANGE
         val vignette = recipe[16].coerceIn(0f, 1f) * amount * VIGNETTE_RANGE
+        val shadowToneRgb = toneRgb(recipe[17], recipe[18])
+        val highlightToneRgb = toneRgb(recipe[19], recipe[20])
         val centerX = (width - 1) * 0.5f
         val centerY = (height - 1) * 0.5f
         val radius = kotlin.math.sqrt(centerX * centerX + centerY * centerY).coerceAtLeast(1f)
@@ -76,17 +78,9 @@ class AdaptivePhotoRetouchProcessor {
                 val highlightWeight = postCurveLuma.pow(2f)
                 val tone = shadowTone * shadowWeight + highlightTone * highlightWeight
                 if (tone > 0f) {
-                    val (sr, sg, sb) = toneRgb(
-                        recipe[17],
-                        recipe[18],
-                    )
-                    val (hr, hg, hb) = toneRgb(
-                        recipe[19],
-                        recipe[20],
-                    )
-                    r += (sr * shadowTone * shadowWeight + hr * highlightTone * highlightWeight) * TONE_MIX
-                    g += (sg * shadowTone * shadowWeight + hg * highlightTone * highlightWeight) * TONE_MIX
-                    b += (sb * shadowTone * shadowWeight + hb * highlightTone * highlightWeight) * TONE_MIX
+                    r += (shadowToneRgb.first * shadowTone * shadowWeight + highlightToneRgb.first * highlightTone * highlightWeight) * TONE_MIX
+                    g += (shadowToneRgb.second * shadowTone * shadowWeight + highlightToneRgb.second * highlightTone * highlightWeight) * TONE_MIX
+                    b += (shadowToneRgb.third * shadowTone * shadowWeight + highlightToneRgb.third * highlightTone * highlightWeight) * TONE_MIX
                 }
 
                 val gray = luma(r, g, b)
