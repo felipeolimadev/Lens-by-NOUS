@@ -47,7 +47,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Modos de comparacao na Sala de Revelacao.
+ * Modos de comparação na Sala de Revelação.
  */
 enum class CompareMode(val label: String) {
     ORIGINAL("Original"),
@@ -56,7 +56,7 @@ enum class CompareMode(val label: String) {
 }
 
 /**
- * Comparador optico com cortina vertical arrastavel, cantoneiras de 1.dp,
+ * Comparador óptico com cortina vertical arrastável, cantoneiras de 1.dp,
  * gesto de segurar para espiar original e seletor segmentado >= 48.dp (WCAG 2.2 AA).
  */
 @Composable
@@ -234,7 +234,7 @@ fun OpticalSplitCurtain(
                     }
                 }
 
-                // Cantoneiras discretas de 1.dp ao redor do quadro fotografico
+                // Cantoneiras discretas de 1.dp ao redor do quadro fotográfico
                 val bracketLen = min(
                     OpticalDimensions.reticleBracketLength.toPx(),
                     min(drawW, drawH) * 0.2f,

@@ -12,15 +12,15 @@ enum class CameraFlashMode(val label: String) {
 }
 
 /**
- * Lentes selecionaveis no visor.
+ * Lentes selecionáveis no visor.
  */
 enum class CameraLensFacing(val label: String) {
-    BACK("Camera traseira"),
-    FRONT("Camera frontal"),
+    BACK("Câmera traseira"),
+    FRONT("Câmera frontal"),
 }
 
 /**
- * Posicao normalizada [0f, 1f] do reticulo de foco e medicao no visor.
+ * Posição normalizada [0f, 1f] do retículo de foco e medição no visor.
  */
 data class FocusReticleState(
     val normalizedX: Float,
@@ -29,7 +29,7 @@ data class FocusReticleState(
 )
 
 /**
- * Estado selado da tela do visor optico (CameraScreen).
+ * Estado selado da tela do visor óptico (CameraScreen).
  */
 sealed interface CameraUiState {
     data object Initializing : CameraUiState

@@ -5,6 +5,7 @@ import android.os.SystemClock
 import com.nous.camera.core.model.FaceRegion
 import com.nous.camera.core.model.ImageDiagnosis
 import com.nous.camera.core.model.LiveSceneHint
+import com.nous.camera.core.model.NormalizedRect
 import com.nous.camera.core.model.SceneProfile
 import com.nous.camera.core.model.pipeline.ImageAnalyzer
 import kotlin.math.abs
@@ -16,11 +17,12 @@ import kotlinx.coroutines.withContext
 /**
  * 3-level computational photography analyzer implementing [ImageAnalyzer]:
  * Level A: pure math metrics on <= 512px proxy (<15ms).
- * Level B: offline ML Kit face detection + skin chroma sampling.
+ * Level B: offline ML Kit face detection + skin chroma sampling + subject segmentation.
  * Level C: backlit portrait and intentional low-key night classification.
  */
 class DefaultImageAnalyzer(
     private val faceAnalyzer: MlKitFaceAnalyzer = MlKitFaceAnalyzer(),
+    private val subjectSegmenter: LiteRtSubjectSegmenter = LiteRtSubjectSegmenter(),
 ) : ImageAnalyzer, AutoCloseable {
 
     override suspend fun analyze(bitmap: Bitmap): ImageDiagnosis = withContext(Dispatchers.Default) {
@@ -53,15 +55,25 @@ class DefaultImageAnalyzer(
                 height = ph,
                 fallbackMeanLuminance = metrics.meanLuminance,
             )
+            val subjectMask = subjectSegmenter.segmentSubject(
+                proxyArgb = argb,
+                width = pw,
+                height = ph,
+                faces = faceOutput.faces,
+            )
 
             // Level C
             val faces = faceOutput.faces
-            val bgLuma = faceOutput.backgroundLuminance
+            val bgLuma = subjectMask?.backgroundLuminance ?: faceOutput.backgroundLuminance
             val minFace = faces.minOfOrNull { it.faceLuminance }
 
-            val isBacklitPortrait = minFace != null &&
+            val isBacklitFace = minFace != null &&
                 (bgLuma - minFace) > 0.22f &&
                 minFace < 0.38f
+            val isBacklitSubject = subjectMask != null &&
+                (subjectMask.backgroundLuminance - subjectMask.subjectLuminance) > 0.22f &&
+                subjectMask.subjectLuminance < 0.38f
+            val isBacklitPortrait = isBacklitFace || isBacklitSubject
 
             val isIntentionalLowKeyNight = metrics.meanLuminance < 0.22f &&
                 metrics.shadowClipRatio > 0.35f &&
@@ -96,6 +108,8 @@ class DefaultImageAnalyzer(
                 isIntentionalLowKeyNight = isIntentionalLowKeyNight,
                 sceneProfile = sceneProfile,
                 analysisDurationMs = durationMs,
+                midtoneStdDev = metrics.midtoneStdDev,
+                subjectMask = subjectMask,
             )
         } finally {
             if (shouldScale && proxyBitmap !== bitmap && !proxyBitmap.isRecycled) {
@@ -127,8 +141,112 @@ class DefaultImageAnalyzer(
         )
     }
 
+    override suspend fun analyzeLiveFrameWithFaces(
+        nv21Bytes: ByteArray,
+        lumaBytes: ByteArray,
+        width: Int,
+        height: Int,
+        rotationDegrees: Int,
+        isFrontCamera: Boolean,
+    ): LiveSceneHint = withContext(Dispatchers.Default) {
+        val live = PurePixelMetrics.analyzeLumaBytes(lumaBytes, width, height)
+        val faceBoxes = faceAnalyzer.detectLiveFaceBoxes(
+            nv21Bytes = nv21Bytes,
+            width = width,
+            height = height,
+            rotationDegrees = rotationDegrees,
+            isFrontCamera = isFrontCamera,
+        )
+
+        val faceLuma = if (faceBoxes.isNotEmpty()) {
+            estimateFaceLuma(
+                lumaBytes = lumaBytes,
+                width = width,
+                height = height,
+                rotationDegrees = rotationDegrees,
+                isFrontCamera = isFrontCamera,
+                faceBox = faceBoxes[0],
+                fallbackLuma = live.meanLuminance,
+            )
+        } else {
+            live.meanLuminance
+        }
+
+        val profile = when {
+            faceBoxes.isNotEmpty() && (live.meanLuminance - faceLuma) > 0.20f && faceLuma < 0.38f ->
+                SceneProfile.BACKLIT_PORTRAIT
+            faceBoxes.isNotEmpty() && faceLuma < 0.36f && live.meanLuminance < 0.40f ->
+                SceneProfile.PORTRAIT_LOW_LIGHT
+            live.isIntentionalLowKeyNight -> SceneProfile.LOW_KEY_NIGHT
+            live.meanLuminance < 0.34f || live.shadowClipRatio > 0.22f -> SceneProfile.LOW_LIGHT
+            live.highlightClipRatio >= 0.05f || live.meanLuminance > 0.76f -> SceneProfile.OVEREXPOSED
+            live.contrastSpan < 0.32f -> SceneProfile.FLAT_CONTRAST
+            else -> SceneProfile.BALANCED
+        }
+
+        LiveSceneHint(
+            profile = profile,
+            label = profile.displayLabel,
+            meanLuminance = live.meanLuminance,
+            hasFace = faceBoxes.isNotEmpty(),
+            highlightClipRatio = live.highlightClipRatio,
+            faceBoxes = faceBoxes,
+        )
+    }
+
     override fun close() {
         faceAnalyzer.close()
+        subjectSegmenter.close()
+    }
+
+    private fun estimateFaceLuma(
+        lumaBytes: ByteArray,
+        width: Int,
+        height: Int,
+        rotationDegrees: Int,
+        isFrontCamera: Boolean,
+        faceBox: NormalizedRect,
+        fallbackLuma: Float,
+    ): Float {
+        if (width <= 0 || height <= 0 || lumaBytes.size < width * height) {
+            return fallbackLuma
+        }
+
+        val unmirroredLeft = if (isFrontCamera) (1f - faceBox.right).coerceIn(0f, 1f) else faceBox.left
+        val unmirroredRight = if (isFrontCamera) (1f - faceBox.left).coerceIn(0f, 1f) else faceBox.right
+        val boxW = (unmirroredRight - unmirroredLeft).coerceAtLeast(0f)
+        val boxH = (faceBox.bottom - faceBox.top).coerceAtLeast(0f)
+        if (boxW <= 0f || boxH <= 0f) return fallbackLuma
+
+        val patchLeft = (unmirroredLeft + boxW * 0.20f).coerceIn(0f, 1f)
+        val patchRight = (unmirroredRight - boxW * 0.20f).coerceIn(patchLeft, 1f)
+        val patchTop = (faceBox.top + boxH * 0.20f).coerceIn(0f, 1f)
+        val patchBottom = (faceBox.bottom - boxH * 0.20f).coerceIn(patchTop, 1f)
+
+        val normalizedRot = ((rotationDegrees % 360) + 360) % 360
+        val gridSteps = 8
+        var sumY = 0.0
+        var count = 0
+
+        for (gy in 0 until gridSteps) {
+            val v = patchTop + (patchBottom - patchTop) * ((gy + 0.5f) / gridSteps.toFloat())
+            for (gx in 0 until gridSteps) {
+                val u = patchLeft + (patchRight - patchLeft) * ((gx + 0.5f) / gridSteps.toFloat())
+                val (sxNorm, syNorm) = when (normalizedRot) {
+                    90 -> v to (1f - u)
+                    180 -> (1f - u) to (1f - v)
+                    270 -> (1f - v) to u
+                    else -> u to v
+                }
+                val sx = (sxNorm * (width - 1)).roundToInt().coerceIn(0, width - 1)
+                val sy = (syNorm * (height - 1)).roundToInt().coerceIn(0, height - 1)
+                val yByte = lumaBytes[sy * width + sx].toInt() and 0xFF
+                sumY += yByte / 255.0
+                count++
+            }
+        }
+
+        return if (count == 0) fallbackLuma else (sumY / count).toFloat().coerceIn(0f, 1f)
     }
 
     private fun classifySceneProfile(

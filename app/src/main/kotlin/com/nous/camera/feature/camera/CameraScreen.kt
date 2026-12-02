@@ -115,6 +115,7 @@ import com.nous.camera.core.designsystem.rememberIsReducedMotion
 import com.nous.camera.core.designsystem.spacing
 import com.nous.camera.core.designsystem.telemetryTypography
 import com.nous.camera.core.model.LiveSceneHint
+import com.nous.camera.core.model.NormalizedRect
 import com.nous.camera.core.model.PhotoRecord
 import com.nous.camera.core.model.SceneProfile
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -127,8 +128,8 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 
 /**
- * Tela principal do visor optico (CameraScreen) integrada ao CameraX,
- * diagnostico ao vivo em 4 fps e importacao via Photo Picker.
+ * Tela principal do visor óptico (CameraScreen) integrada ao CameraX,
+ * diagnóstico ao vivo em 4 fps e importação via Photo Picker.
  */
 @Composable
 fun CameraScreen(
@@ -180,7 +181,7 @@ fun CameraScreen(
         if (isGranted) {
             viewModel.onPermissionResult(granted = true, shouldShowRationale = false)
         } else if (uiState is CameraUiState.Initializing) {
-            // Mostra o cartao contextual antes do prompt do sistema operacional.
+            // Mostra o cartão contextual antes do prompt do sistema operacional.
             viewModel.onPermissionResult(granted = false, shouldShowRationale = true)
         }
     }
@@ -252,7 +253,7 @@ fun CameraScreen(
             awaitCameraProvider(context)
         } catch (error: Throwable) {
             viewModel.onHardwareError(
-                error.message ?: "Nao foi possivel inicializar o servico de camera.",
+                error.message ?: "Não foi possível inicializar o serviço de câmera.",
             )
             return@LaunchedEffect
         }
@@ -283,6 +284,7 @@ fun CameraScreen(
 
         var lastAnalyzedMs = 0L
         var reusableLumaBuffer = ByteArray(0)
+        var reusableNv21Buffer = ByteArray(0)
         analysisUseCase.setAnalyzer(analysisExecutor) { imageProxy ->
             imageProxy.use { proxy ->
                 val nowMs = SystemClock.elapsedRealtime()
@@ -290,13 +292,14 @@ fun CameraScreen(
                     return@use
                 }
                 lastAnalyzedMs = nowMs
-                val yPlane = proxy.planes.firstOrNull() ?: return@use
                 val frameWidth = proxy.width
                 val frameHeight = proxy.height
-                val requiredSize = frameWidth * frameHeight
-                if (requiredSize <= 0) return@use
-                if (reusableLumaBuffer.size != requiredSize) {
-                    reusableLumaBuffer = ByteArray(requiredSize)
+                val requiredLumaSize = frameWidth * frameHeight
+                if (frameWidth <= 0 || frameHeight <= 0 || requiredLumaSize <= 0) return@use
+                val planes = proxy.planes
+                val yPlane = planes.getOrNull(0) ?: return@use
+                if (reusableLumaBuffer.size != requiredLumaSize) {
+                    reusableLumaBuffer = ByteArray(requiredLumaSize)
                 }
                 extractPackedLuma(
                     buffer = yPlane.buffer,
@@ -306,12 +309,43 @@ fun CameraScreen(
                     pixelStride = yPlane.pixelStride,
                     out = reusableLumaBuffer,
                 )
-                viewModel.onLiveFrameAnalyzed(
-                    lumaBytes = reusableLumaBuffer,
-                    width = frameWidth,
-                    height = frameHeight,
-                    rotationDegrees = proxy.imageInfo.rotationDegrees,
-                )
+                val lumaCopy = reusableLumaBuffer.copyOf()
+                if (planes.size >= 3) {
+                    val chromaWidth = (frameWidth + 1) / 2
+                    val chromaHeight = (frameHeight + 1) / 2
+                    val requiredNv21Size = requiredLumaSize + chromaWidth * chromaHeight * 2
+                    if (reusableNv21Buffer.size != requiredNv21Size) {
+                        reusableNv21Buffer = ByteArray(requiredNv21Size)
+                    }
+                    extractPackedNv21(
+                        packedLuma = reusableLumaBuffer,
+                        uBuffer = planes[1].buffer,
+                        uRowStride = planes[1].rowStride,
+                        uPixelStride = planes[1].pixelStride,
+                        vBuffer = planes[2].buffer,
+                        vRowStride = planes[2].rowStride,
+                        vPixelStride = planes[2].pixelStride,
+                        width = frameWidth,
+                        height = frameHeight,
+                        out = reusableNv21Buffer,
+                    )
+                    val nv21Copy = reusableNv21Buffer.copyOf()
+                    viewModel.onLiveFrameAnalyzed(
+                        nv21Bytes = nv21Copy,
+                        lumaBytes = lumaCopy,
+                        width = frameWidth,
+                        height = frameHeight,
+                        rotationDegrees = proxy.imageInfo.rotationDegrees,
+                        isFrontCamera = activeLensFacing == CameraLensFacing.FRONT,
+                    )
+                } else {
+                    viewModel.onLiveFrameAnalyzed(
+                        lumaBytes = lumaCopy,
+                        width = frameWidth,
+                        height = frameHeight,
+                        rotationDegrees = proxy.imageInfo.rotationDegrees,
+                    )
+                }
             }
         }
 
@@ -339,7 +373,7 @@ fun CameraScreen(
             boundCamera = null
             imageCapture = null
             viewModel.onHardwareError(
-                error.message ?: "A camera pode estar em uso por outro aplicativo.",
+                error.message ?: "A câmera pode estar em uso por outro aplicativo.",
             )
         }
     }
@@ -413,7 +447,7 @@ fun CameraScreen(
                 viewModel.createCaptureFile()
             } catch (error: Throwable) {
                 viewModel.onCaptureFailed(
-                    error.message ?: "Nao foi possivel criar arquivo temporario de captura.",
+                    error.message ?: "Não foi possível criar arquivo temporário de captura.",
                 )
                 return@CameraScreenContent
             }
@@ -453,7 +487,7 @@ fun CameraScreen(
 }
 
 /**
- * Conteudo stateless do visor optico cobrindo todos os estados explicitos de UI.
+ * Conteúdo stateless do visor óptico cobrindo todos os estados explícitos de UI.
  */
 @Composable
 fun CameraScreenContent(
@@ -499,7 +533,7 @@ fun CameraScreenContent(
         is CameraUiState.HardwareError -> {
             PermissionStateBackdrop(modifier = modifier) {
                 NousErrorState(
-                    title = "Falha ao acessar a camera",
+                    title = "Falha ao acessar a câmera",
                     message = uiState.message,
                     onRetry = onRetryCamera,
                     retryLabel = "Tentar novamente",
@@ -650,6 +684,8 @@ private fun ActiveViewfinderScaffold(
                     isInitializing = isInitializing,
                     isReady = isReady,
                     showFramingGrid = showFramingGrid,
+                    faceBoxes = liveSceneHint?.faceBoxes.orEmpty(),
+                    isBacklitPortrait = liveSceneHint?.profile == SceneProfile.BACKLIT_PORTRAIT,
                     focusReticle = focusReticle,
                     onTapToFocus = onTapToFocus,
                     viewfinderContent = viewfinderContent,
@@ -772,7 +808,7 @@ private fun CameraTopBar(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = liveSceneHint?.label ?: "Analise optica pronta",
+                text = liveSceneHint?.label ?: "Análise óptica pronta",
                 style = MaterialTheme.typography.labelMedium,
                 color = sceneColor,
                 maxLines = 1,
@@ -815,6 +851,8 @@ private fun ViewfinderSurface(
     isInitializing: Boolean,
     isReady: Boolean,
     showFramingGrid: Boolean,
+    faceBoxes: List<NormalizedRect>,
+    isBacklitPortrait: Boolean,
     focusReticle: FocusReticleState?,
     onTapToFocus: (normalizedX: Float, normalizedY: Float, rawX: Float, rawY: Float) -> Unit,
     viewfinderContent: @Composable () -> Unit,
@@ -869,6 +907,59 @@ private fun ViewfinderSurface(
                         start = Offset(0f, y),
                         end = Offset(size.width, y),
                         strokeWidth = hairlinePx,
+                    )
+                }
+            }
+        }
+
+        if (faceBoxes.isNotEmpty() && !isInitializing) {
+            val faceBracketColor = if (isBacklitPortrait) {
+                primaryColor
+            } else {
+                opticalColors.cornerReticle.copy(alpha = 0.78f)
+            }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val hairlinePx = OpticalDimensions.hairline.toPx()
+                val minBracketPx = OpticalDimensions.tickMinorHeight.toPx()
+                val maxBracketPx = OpticalDimensions.iconMedium.toPx()
+
+                for (box in faceBoxes) {
+                    val left = box.left.coerceIn(0f, 1f) * size.width
+                    val top = box.top.coerceIn(0f, 1f) * size.height
+                    val right = box.right.coerceIn(0f, 1f) * size.width
+                    val bottom = box.bottom.coerceIn(0f, 1f) * size.height
+                    val boxW = right - left
+                    val boxH = bottom - top
+                    if (boxW <= 1f || boxH <= 1f) continue
+
+                    val minSide = minOf(boxW, boxH)
+                    val maxAllowed = minSide * 0.42f
+                    val bracketLen = (minSide * 0.22f).coerceIn(
+                        minimumValue = minOf(minBracketPx, maxAllowed),
+                        maximumValue = minOf(maxBracketPx, maxAllowed),
+                    )
+
+                    val bracketPath = Path().apply {
+                        moveTo(left, top + bracketLen)
+                        lineTo(left, top)
+                        lineTo(left + bracketLen, top)
+
+                        moveTo(right - bracketLen, top)
+                        lineTo(right, top)
+                        lineTo(right, top + bracketLen)
+
+                        moveTo(left, bottom - bracketLen)
+                        lineTo(left, bottom)
+                        lineTo(left + bracketLen, bottom)
+
+                        moveTo(right - bracketLen, bottom)
+                        lineTo(right, bottom)
+                        lineTo(right, bottom - bracketLen)
+                    }
+                    drawPath(
+                        path = bracketPath,
+                        color = faceBracketColor,
+                        style = Stroke(width = hairlinePx),
                     )
                 }
             }
@@ -940,7 +1031,7 @@ private fun ViewfinderSurface(
                 ) {
                     NousWordmark()
                     Text(
-                        text = "Iniciando sensor optico...",
+                        text = "Iniciando sensor óptico...",
                         style = MaterialTheme.typography.bodyLarge,
                         color = opticalColors.cornerReticle,
                     )
@@ -988,7 +1079,7 @@ private fun ExposureBiasControlBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Remove,
-                    contentDescription = "Reduzir compensacao de exposicao",
+                    contentDescription = "Reduzir compensação de exposição",
                     tint = opticalColors.cornerReticle,
                 )
             }
@@ -1004,7 +1095,7 @@ private fun ExposureBiasControlBar(
                 modifier = Modifier
                     .padding(horizontal = spacing.s1)
                     .semantics {
-                        contentDescription = "Compensacao de exposicao $formattedEv"
+                        contentDescription = "Compensação de exposição $formattedEv"
                     },
             )
 
@@ -1018,7 +1109,7 @@ private fun ExposureBiasControlBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = "Aumentar compensacao de exposicao",
+                    contentDescription = "Aumentar compensação de exposição",
                     tint = opticalColors.cornerReticle,
                 )
             }
@@ -1156,7 +1247,7 @@ private fun CameraBottomDock(
                 .clip(MaterialTheme.shapes.medium)
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
-                    contentDescription = "Alternar camera. Atual: ${lensFacing.label}"
+                    contentDescription = "Alternar câmera. Atual: ${lensFacing.label}"
                 }
                 .clickable(enabled = isReady, onClick = onToggleCameraLens),
             color = opticalColors.scrimStrong,
@@ -1220,10 +1311,13 @@ private fun extractPackedLuma(
     pixelStride: Int,
     out: ByteArray,
 ) {
+    if (width <= 0 || height <= 0 || rowStride <= 0 || pixelStride <= 0) return
     buffer.rewind()
     if (pixelStride == 1 && rowStride == width) {
         val count = minOf(buffer.remaining(), out.size)
-        buffer.get(out, 0, count)
+        if (count > 0) {
+            buffer.get(out, 0, count)
+        }
         return
     }
 
@@ -1231,6 +1325,7 @@ private fun extractPackedLuma(
     val limit = buffer.limit()
     for (row in 0 until height) {
         val rowStart = row * rowStride
+        if (rowStart < 0 || rowStart >= limit || dstIndex >= out.size) break
         if (pixelStride == 1) {
             val available = (limit - rowStart).coerceAtLeast(0)
             val toCopy = minOf(width, available, out.size - dstIndex)
@@ -1241,13 +1336,63 @@ private fun extractPackedLuma(
         } else {
             for (col in 0 until width) {
                 val srcIndex = rowStart + col * pixelStride
-                if (srcIndex >= limit || dstIndex >= out.size) break
+                if (srcIndex < 0 || srcIndex >= limit || dstIndex >= out.size) break
                 out[dstIndex++] = buffer.get(srcIndex)
             }
         }
     }
 }
 
+private fun extractPackedNv21(
+    packedLuma: ByteArray,
+    uBuffer: ByteBuffer,
+    uRowStride: Int,
+    uPixelStride: Int,
+    vBuffer: ByteBuffer,
+    vRowStride: Int,
+    vPixelStride: Int,
+    width: Int,
+    height: Int,
+    out: ByteArray,
+) {
+    val ySize = width * height
+    if (width <= 0 || height <= 0 || ySize <= 0 || out.size < ySize) return
+    System.arraycopy(packedLuma, 0, out, 0, minOf(packedLuma.size, ySize))
+
+    if (uRowStride <= 0 || uPixelStride <= 0 || vRowStride <= 0 || vPixelStride <= 0) return
+    val chromaWidth = (width + 1) / 2
+    val chromaHeight = (height + 1) / 2
+    val expectedSize = ySize + chromaWidth * chromaHeight * 2
+    if (out.size < expectedSize) return
+
+    uBuffer.rewind()
+    vBuffer.rewind()
+    val uLimit = uBuffer.limit()
+    val vLimit = vBuffer.limit()
+
+    var dstIndex = ySize
+    for (row in 0 until chromaHeight) {
+        val vRowStart = row * vRowStride
+        val uRowStart = row * uRowStride
+        for (col in 0 until chromaWidth) {
+            if (dstIndex + 1 >= out.size) return
+            val vSrcIndex = vRowStart + col * vPixelStride
+            val uSrcIndex = uRowStart + col * uPixelStride
+            out[dstIndex++] = if (vSrcIndex in 0 until vLimit) {
+                vBuffer.get(vSrcIndex)
+            } else {
+                NEUTRAL_CHROMA_BYTE
+            }
+            out[dstIndex++] = if (uSrcIndex in 0 until uLimit) {
+                uBuffer.get(uSrcIndex)
+            } else {
+                NEUTRAL_CHROMA_BYTE
+            }
+        }
+    }
+}
+
+private const val NEUTRAL_CHROMA_BYTE: Byte = 0x80.toByte()
 private const val LIVE_ANALYSIS_WIDTH = 640
 private const val LIVE_ANALYSIS_HEIGHT = 480
 private const val LIVE_FRAME_INTERVAL_MS = 250L

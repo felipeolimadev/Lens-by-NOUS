@@ -56,7 +56,7 @@ enum class NousEmptyVariant {
 }
 
 /**
- * Wordmark tipografico honesto ate definicao do simbolo definitivo (R-23).
+ * Wordmark tipográfico honesto até definição do símbolo definitivo (R-23).
  */
 @Composable
 fun NousWordmark(
@@ -73,7 +73,7 @@ fun NousWordmark(
 }
 
 /**
- * Estado vazio reutilizavel cobrindo primeiro uso, filtro sem resultados e historico limpo.
+ * Estado vazio reutilizável cobrindo primeiro uso, filtro sem resultados e histórico limpo.
  */
 @Composable
 fun NousEmptyState(
@@ -95,21 +95,21 @@ fun NousEmptyState(
         NousEmptyVariant.FIRST_USE -> {
             title = "Nenhuma fotografia revelada ainda"
             body = "Capture uma cena no visor ou importe uma imagem da galeria para revelar localmente."
-            primaryLabel = "Abrir camera"
+            primaryLabel = "Abrir câmera"
             secondaryLabel = if (onSecondaryAction != null) "Importar foto da galeria" else null
             icon = Icons.Outlined.PhotoCamera
         }
         NousEmptyVariant.FILTER_EMPTY -> {
             title = "Nenhuma foto encontrada neste filtro"
-            body = "Tente outro filtro do Rolo NOUS ou limpe a selecao atual."
+            body = "Tente outro filtro do Rolo NOUS ou limpe a seleção atual."
             primaryLabel = "Limpar filtro"
             secondaryLabel = null
             icon = Icons.Outlined.FilterAltOff
         }
         NousEmptyVariant.HISTORY_CLEARED -> {
-            title = "Historico local limpo"
-            body = "Suas capturas futuras aparecerao aqui com o diagnostico de cada revelacao."
-            primaryLabel = "Abrir camera"
+            title = "Histórico local limpo"
+            body = "Suas capturas futuras aparecerão aqui com o diagnóstico de cada revelação."
+            primaryLabel = "Abrir câmera"
             secondaryLabel = null
             icon = Icons.Outlined.Collections
         }
@@ -197,7 +197,7 @@ fun NousEmptyState(
 }
 
 /**
- * Cartao de erro recuperavel com icone triangular e botao de nova tentativa >= 48.dp.
+ * Cartão de erro recuperável com ícone triangular e botão de nova tentativa >= 48.dp.
  */
 @Composable
 fun NousErrorState(
@@ -282,7 +282,7 @@ fun NousErrorState(
 }
 
 /**
- * Barra sobreposta translucida exibida sobre a foto original durante o processamento,
+ * Barra sobreposta translúcida exibida sobre a foto original durante o processamento,
  * evitando tela preta bloqueante e informando a etapa real em andamento.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -317,7 +317,7 @@ fun NousProcessingOverlay(
                 .fillMaxWidth()
                 .padding(horizontal = spacing.s4, vertical = spacing.s3)
                 .semantics(mergeDescendants = true) {
-                    contentDescription = "Processando revelacao: ${stage.label}"
+                    contentDescription = "Processando revelação: ${stage.label}"
                 },
             verticalArrangement = Arrangement.spacedBy(spacing.s2),
         ) {
@@ -354,7 +354,7 @@ fun NousProcessingOverlay(
 }
 
 /**
- * Cartao contextual exibido antes do prompt do sistema para explicar o uso da camera.
+ * Cartão contextual exibido antes do prompt do sistema para explicar o uso da câmera.
  */
 @Composable
 fun CameraPermissionPrimingCard(
@@ -387,13 +387,13 @@ fun CameraPermissionPrimingCard(
             )
 
             Text(
-                text = "Acesso a camera",
+                text = "Acesso à câmera",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
             Text(
-                text = "O NOUS-Camera usa a camera para capturar fotos e analisar a luz localmente no aparelho. Nenhuma imagem sai deste dispositivo.",
+                text = "O NOUS-Camera usa a câmera para capturar fotos e analisar a luz localmente no aparelho. Nenhuma imagem sai deste dispositivo.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -410,7 +410,7 @@ fun CameraPermissionPrimingCard(
                         .heightIn(min = OpticalDimensions.touchTargetMin),
                 ) {
                     Text(
-                        text = "Permitir acesso a camera",
+                        text = "Permitir acesso à câmera",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -435,7 +435,7 @@ fun CameraPermissionPrimingCard(
 }
 
 /**
- * Cartao exibido quando a permissao da camera foi negada, oferecendo configuracoes e importacao.
+ * Cartão exibido quando a permissão da câmera foi negada, oferecendo configurações e importação.
  */
 @Composable
 fun CameraPermissionDeniedCard(
@@ -469,13 +469,13 @@ fun CameraPermissionDeniedCard(
             )
 
             Text(
-                text = "Permissao da camera desativada",
+                text = "Permissão da câmera desativada",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
             Text(
-                text = "Para fotografar pelo visor, ative a permissao da camera nas configuracoes do Android. Voce tambem pode revelar fotos ja salvas na sua galeria.",
+                text = "Para fotografar pelo visor, ative a permissão da câmera nas configurações do Android. Você também pode revelar fotos já salvas na sua galeria.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -492,7 +492,7 @@ fun CameraPermissionDeniedCard(
                         .heightIn(min = OpticalDimensions.touchTargetMin),
                 ) {
                     Text(
-                        text = "Abrir configuracoes do Android",
+                        text = "Abrir configurações do Android",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }

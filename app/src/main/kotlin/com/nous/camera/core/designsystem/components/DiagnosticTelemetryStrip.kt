@@ -44,7 +44,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Tira expansivel de telemetria e auditoria do DecisionEngine e QualityGate.
+ * Tira expansível de telemetria e auditoria do DecisionEngine e QualityGate.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,7 +86,7 @@ fun DiagnosticTelemetryStrip(
                     .heightIn(min = OpticalDimensions.touchTargetMin)
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
-                        contentDescription = "Diagnostico da imagem: $headlineText"
+                        contentDescription = "Diagnóstico da imagem: $headlineText"
                         stateDescription = if (expanded) "Expandido" else "Recolhido"
                     }
                     .clickable { expanded = !expanded },
@@ -254,7 +254,7 @@ private fun ExpandedDiagnosticContent(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Column(verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
                 Text(
-                    text = "Verificacao optica",
+                    text = "Verificação óptica",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )

@@ -12,6 +12,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.nous.camera.core.designsystem.NousTheme
 import com.nous.camera.core.designsystem.opticalColors
 import com.nous.camera.core.model.LiveSceneHint
+import com.nous.camera.core.model.NormalizedRect
 import com.nous.camera.core.model.SceneProfile
 import com.nous.camera.core.model.ThemeMode
 
@@ -53,6 +54,14 @@ private val previewReadyState = CameraUiState.Ready(
         meanLuminance = 0.32f,
         hasFace = true,
         highlightClipRatio = 0.02f,
+        faceBoxes = listOf(
+            NormalizedRect(
+                left = 0.34f,
+                top = 0.24f,
+                right = 0.66f,
+                bottom = 0.56f,
+            ),
+        ),
     ),
     focusReticle = FocusReticleState(
         normalizedX = 0.5f,
@@ -214,7 +223,7 @@ private fun CameraHardwareErrorDarkPreview() {
     NousTheme(themeMode = ThemeMode.DARK) {
         CameraScreenContent(
             uiState = CameraUiState.HardwareError(
-                message = "A camera esta ocupada por outro aplicativo. Feche o outro aplicativo e tente novamente.",
+                message = "A câmera está ocupada por outro aplicativo. Feche o outro aplicativo e tente novamente.",
             ),
             latestPhoto = null,
             showFramingGrid = true,
@@ -240,8 +249,56 @@ private fun CameraHardwareErrorLightPreview() {
     NousTheme(themeMode = ThemeMode.LIGHT) {
         CameraScreenContent(
             uiState = CameraUiState.HardwareError(
-                message = "A camera esta ocupada por outro aplicativo. Feche o outro aplicativo e tente novamente.",
+                message = "A câmera está ocupada por outro aplicativo. Feche o outro aplicativo e tente novamente.",
             ),
+            latestPhoto = null,
+            showFramingGrid = true,
+            onGrantPermissionClick = {},
+            onOpenAppSettingsClick = {},
+            onImportFromGalleryClick = {},
+            onCycleFlashMode = {},
+            onToggleCameraLens = {},
+            onOpenRoll = {},
+            onOpenSettings = {},
+            onTapToFocus = { _, _, _, _ -> },
+            onExposureBiasChange = {},
+            onDismissCaptureError = {},
+            onShutterClick = {},
+            onRetryCamera = {},
+        )
+    }
+}
+
+@Preview(name = "Camera Initializing - Dark", showBackground = true, widthDp = 390, heightDp = 820)
+@Composable
+private fun CameraInitializingDarkPreview() {
+    NousTheme(themeMode = ThemeMode.DARK) {
+        CameraScreenContent(
+            uiState = CameraUiState.Initializing,
+            latestPhoto = null,
+            showFramingGrid = true,
+            onGrantPermissionClick = {},
+            onOpenAppSettingsClick = {},
+            onImportFromGalleryClick = {},
+            onCycleFlashMode = {},
+            onToggleCameraLens = {},
+            onOpenRoll = {},
+            onOpenSettings = {},
+            onTapToFocus = { _, _, _, _ -> },
+            onExposureBiasChange = {},
+            onDismissCaptureError = {},
+            onShutterClick = {},
+            onRetryCamera = {},
+        )
+    }
+}
+
+@Preview(name = "Camera Initializing - Light", showBackground = true, widthDp = 390, heightDp = 820)
+@Composable
+private fun CameraInitializingLightPreview() {
+    NousTheme(themeMode = ThemeMode.LIGHT) {
+        CameraScreenContent(
+            uiState = CameraUiState.Initializing,
             latestPhoto = null,
             showFramingGrid = true,
             onGrantPermissionClick = {},

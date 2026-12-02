@@ -41,15 +41,15 @@ import com.nous.camera.core.designsystem.telemetryTypography
 import kotlin.math.roundToInt
 
 /**
- * Dial tatil Vernier (0% a 100%) com marcas verticais de 1.dp a cada 5%,
- * ticks maiores em 0/25/50/75/100%, leitura tabular e controles acessiveis >= 48.dp.
+ * Dial tátil Vernier (0% a 100%) com marcas verticais de 1.dp a cada 5%,
+ * ticks maiores em 0/25/50/75/100%, leitura tabular e controles acessíveis >= 48.dp.
  */
 @Composable
 fun VernierIntensityDial(
     intensityPercent: Int,
     onIntensityChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    label: String = "Intensidade da revelacao",
+    label: String = "Intensidade da revelação",
     calibratedMarkerPercent: Int = 100,
     enabled: Boolean = true,
 ) {

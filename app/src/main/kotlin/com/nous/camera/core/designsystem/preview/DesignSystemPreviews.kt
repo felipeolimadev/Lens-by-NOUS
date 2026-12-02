@@ -98,7 +98,7 @@ private val sampleBalancedPlan = EnhancementPlan(
     skipped = listOf(
         SkippedOperation(
             type = OperationType.EXPOSURE_CURVE_RECOVERY,
-            reason = "Exposicao media dentro da faixa ideal.",
+            reason = "Exposição média dentro da faixa ideal.",
         ),
     ),
 )
@@ -111,18 +111,18 @@ private val sampleEnhancedPlan = EnhancementPlan(
         PlannedOperation(
             type = OperationType.EXPOSURE_CURVE_RECOVERY,
             strength = 0.78f,
-            rationale = "Baixa luminancia detectada no plano principal.",
+            rationale = "Baixa luminância detectada no plano principal.",
         ),
         PlannedOperation(
             type = OperationType.PORTRAIT_SELECTIVE_FILL,
             strength = 0.65f,
-            rationale = "Rosto em contraluz em relacao ao fundo.",
+            rationale = "Rosto em contraluz em relação ao fundo.",
         ),
     ),
     skipped = listOf(
         SkippedOperation(
             type = OperationType.OPTICAL_MICRO_SHARPEN,
-            reason = "Nitidez original preservada: foco nitido detectado.",
+            reason = "Nitidez original preservada: foco nítido detectado.",
         ),
     ),
 )
@@ -190,8 +190,8 @@ private fun StateViewsDarkPreview() {
             onSecondaryAction = {},
         )
         NousErrorState(
-            title = "Camera ocupada por outro aplicativo",
-            message = "Feche o outro aplicativo de camera e tente abrir o visor novamente.",
+            title = "Câmera ocupada por outro aplicativo",
+            message = "Feche o outro aplicativo de câmera e tente abrir o visor novamente.",
             onRetry = {},
         )
         CameraPermissionPrimingCard(onGrantClick = {}, onImportClick = {})
@@ -213,8 +213,8 @@ private fun StateViewsLightPreview() {
             onPrimaryAction = {},
         )
         NousErrorState(
-            title = "Nao foi possivel carregar a foto",
-            message = "O arquivo selecionado parece incompleto ou em formato nao suportado.",
+            title = "Não foi possível carregar a foto",
+            message = "O arquivo selecionado parece incompleto ou em formato não suportado.",
             onRetry = {},
         )
         CameraPermissionPrimingCard(onGrantClick = {}, onImportClick = {})

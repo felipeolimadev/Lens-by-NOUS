@@ -63,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +82,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.window.core.layout.WindowSizeClass
 import coil3.compose.AsyncImage
 import com.nous.camera.core.designsystem.OpticalDimensions
 import com.nous.camera.core.designsystem.opticalColors
@@ -166,13 +168,13 @@ internal fun RollScreenContent(
             onDismissRequest = { showClearConfirmDialog = false },
             title = {
                 Text(
-                    text = "Limpar historico local?",
+                    text = "Limpar histórico local?",
                     style = MaterialTheme.typography.titleMedium,
                 )
             },
             text = {
                 Text(
-                    text = "Isso remove apenas os registros de diagnostico do Rolo NOUS. As fotos salvas na galeria do aparelho permanecem intactas.",
+                    text = "Isso remove apenas os registros de diagnóstico do Rolo NOUS. As fotos salvas na galeria do aparelho permanecem intactas.",
                     style = MaterialTheme.typography.bodyLarge,
                 )
             },
@@ -184,7 +186,7 @@ internal fun RollScreenContent(
                     },
                     modifier = Modifier.heightIn(min = OpticalDimensions.touchTargetMin),
                 ) {
-                    Text("Limpar historico", style = MaterialTheme.typography.labelLarge)
+                    Text("Limpar histórico", style = MaterialTheme.typography.labelLarge)
                 }
             },
             dismissButton = {
@@ -247,7 +249,7 @@ internal fun RollScreenContent(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.DeleteSweep,
-                                contentDescription = "Limpar historico local",
+                                contentDescription = "Limpar histórico local",
                             )
                         }
                     }
@@ -440,9 +442,12 @@ private fun RollLoadedAdaptiveBody(
     modifier: Modifier = Modifier,
 ) {
     val spacing = MaterialTheme.spacing
+    val windowSizeClass = currentWindowAdaptiveInfo().windowSizeClass
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isExpanded = maxWidth >= OpticalDimensions.expandedBreakpoint
+        val isExpanded = windowSizeClass.isWidthAtLeastBreakpoint(
+            WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND,
+        ) || maxWidth >= OpticalDimensions.expandedBreakpoint
         val activePhoto = photos.firstOrNull { it.id == selectedPhotoId } ?: photos.firstOrNull()
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -590,7 +595,7 @@ private fun RollDiagnosticInspectorPane(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Selecione uma fotografia na grade para inspecionar o diagnostico.",
+                text = "Selecione uma fotografia na grade para inspecionar o diagnóstico.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -770,7 +775,7 @@ private fun RollDiagnosticInspectorPane(
                 )
                 Spacer(modifier = Modifier.width(spacing.s2))
                 Text(
-                    text = "Abrir na Sala de Revelacao",
+                    text = "Abrir na Sala de Revelação",
                     style = MaterialTheme.typography.labelLarge,
                 )
             }

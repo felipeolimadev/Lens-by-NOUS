@@ -8,6 +8,8 @@ enum class OperationType(val displayTitle: String) {
     PORTRAIT_SELECTIVE_FILL("Preenchimento facial"),
     WHITE_BALANCE_NEUTRALIZATION("Balanço de branco"),
     LOCAL_CONTRAST_LAB_CLAHE("Contraste local LAB"),
+    TONAL_S_CURVE_AND_PRESENCE("Curva óptica e presença"),
+    SELECTIVE_COLOR_VIBRANCE("Vibrância seletiva e cor"),
     SHADOW_CHROMA_DENOISE("Redução de ruído cromático"),
     OPTICAL_MICRO_SHARPEN("Micro-nitidez óptica"),
 }

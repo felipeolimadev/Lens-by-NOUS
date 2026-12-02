@@ -4,11 +4,14 @@ import android.graphics.Bitmap
 import android.net.Uri
 import com.nous.camera.core.model.AppPreferences
 import com.nous.camera.core.model.IntensityPreset
+import com.nous.camera.core.model.NeuralModelId
+import com.nous.camera.core.model.NeuralModelItemState
 import com.nous.camera.core.model.PhotoRecord
 import com.nous.camera.core.model.RollFilter
 import com.nous.camera.core.model.SavePolicy
 import com.nous.camera.core.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 
 interface PhotoRepository {
     fun observePhotos(filter: RollFilter): Flow<List<PhotoRecord>>
@@ -49,4 +52,13 @@ interface MediaSaver {
         nativeFinal: Bitmap,
         savePolicy: SavePolicy,
     ): SavedPhotoUris
+}
+
+interface ModelDownloadRepository {
+    val modelsState: StateFlow<List<NeuralModelItemState>>
+    fun resolveInstalledModelPath(id: NeuralModelId): String?
+    suspend fun downloadModel(id: NeuralModelId)
+    suspend fun downloadEssentialPack()
+    suspend fun deleteModel(id: NeuralModelId)
+    fun refreshDiskState()
 }

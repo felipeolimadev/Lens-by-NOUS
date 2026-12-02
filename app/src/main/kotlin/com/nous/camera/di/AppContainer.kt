@@ -9,6 +9,7 @@ import com.nous.camera.core.database.RoomPhotoRepository
 import com.nous.camera.core.datastore.DataStorePreferencesRepository
 import com.nous.camera.core.media.ExifBitmapLoader
 import com.nous.camera.core.media.MediaStorePhotoSaver
+import com.nous.camera.core.model.NeuralModelId
 import com.nous.camera.core.model.pipeline.EnhancementRouter
 import com.nous.camera.core.model.pipeline.ImageAnalyzer
 import com.nous.camera.core.model.pipeline.PhotoEnhancementOrchestrator
@@ -19,10 +20,13 @@ import com.nous.camera.core.model.repository.PhotoRepository
 import com.nous.camera.core.model.repository.PreferencesRepository
 import com.nous.camera.engine.DefaultPhotoEnhancementOrchestrator
 import com.nous.camera.engine.analyzer.DefaultImageAnalyzer
+import com.nous.camera.engine.analyzer.LiteRtSubjectSegmenter
 import com.nous.camera.engine.analyzer.MlKitFaceAnalyzer
 import com.nous.camera.engine.decision.DecisionEngine
+import com.nous.camera.engine.modelhub.HuggingFaceModelRepository
 import com.nous.camera.engine.quality.DefaultQualityValidator
 import com.nous.camera.engine.router.DefaultEnhancementRouter
+import com.nous.camera.engine.router.LiteRtVdsrDetailRunner
 import com.nous.camera.engine.router.LiteRtZeroDceRunner
 import com.nous.camera.feature.camera.CameraViewModel
 import com.nous.camera.feature.reveal.RevealViewModel
@@ -30,7 +34,7 @@ import com.nous.camera.feature.roll.RollViewModel
 import com.nous.camera.feature.settings.SettingsViewModel
 
 /**
- * Container manual de dependencias offline do NOUS-Camera.
+ * Container manual de dependências offline do NOUS-Camera.
  */
 class AppContainer(context: Context) {
 
@@ -59,12 +63,37 @@ class AppContainer(context: Context) {
     val mediaSaver: MediaSaver
         get() = mediaStorePhotoSaver
 
+    val modelDownloadRepository: HuggingFaceModelRepository by lazy {
+        HuggingFaceModelRepository(
+            context = appContext,
+            onBeforeDelete = { modelId ->
+                when (modelId) {
+                    NeuralModelId.ZERO_DCE_FP16 -> zeroDceRunner.invalidateLoadedModel()
+                    NeuralModelId.VDSR_DETAIL_FP16 -> vdsrRunner.invalidateLoadedModel()
+                    NeuralModelId.U2NET_MATTING_FP16 -> subjectSegmenter.invalidateLoadedModel()
+                }
+            },
+        )
+    }
+
     val faceAnalyzer: MlKitFaceAnalyzer by lazy {
         MlKitFaceAnalyzer()
     }
 
+    val subjectSegmenter: LiteRtSubjectSegmenter by lazy {
+        LiteRtSubjectSegmenter(
+            context = appContext,
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.U2NET_MATTING_FP16)
+            },
+        )
+    }
+
     val imageAnalyzer: ImageAnalyzer by lazy {
-        DefaultImageAnalyzer(faceAnalyzer)
+        DefaultImageAnalyzer(
+            faceAnalyzer = faceAnalyzer,
+            subjectSegmenter = subjectSegmenter,
+        )
     }
 
     val decisionEngine: DecisionEngine by lazy {
@@ -72,11 +101,28 @@ class AppContainer(context: Context) {
     }
 
     val zeroDceRunner: LiteRtZeroDceRunner by lazy {
-        LiteRtZeroDceRunner(appContext)
+        LiteRtZeroDceRunner(
+            context = appContext,
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.ZERO_DCE_FP16)
+            },
+        )
+    }
+
+    val vdsrRunner: LiteRtVdsrDetailRunner by lazy {
+        LiteRtVdsrDetailRunner(
+            context = appContext,
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.VDSR_DETAIL_FP16)
+            },
+        )
     }
 
     val enhancementRouter: EnhancementRouter by lazy {
-        DefaultEnhancementRouter(zeroDceRunner)
+        DefaultEnhancementRouter(
+            zeroDceRunner = zeroDceRunner,
+            vdsrRunner = vdsrRunner,
+        )
     }
 
     val qualityValidator: QualityValidator by lazy {
@@ -130,6 +176,7 @@ class AppContainer(context: Context) {
         SettingsViewModel(
             preferencesRepository = preferencesRepository,
             deviceModel = deviceModel,
+            modelDownloadRepository = modelDownloadRepository,
         )
     }
 

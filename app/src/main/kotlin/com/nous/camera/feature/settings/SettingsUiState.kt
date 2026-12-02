@@ -3,7 +3,7 @@ package com.nous.camera.feature.settings
 import com.nous.camera.core.model.AppPreferences
 
 /**
- * Estado da tela de Calibracao e Hardware Local.
+ * Estado da tela de Calibração e Hardware Local.
  */
 sealed interface SettingsUiState {
     data object Loading : SettingsUiState

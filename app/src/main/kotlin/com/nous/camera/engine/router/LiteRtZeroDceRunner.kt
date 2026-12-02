@@ -5,7 +5,11 @@ import android.os.SystemClock
 import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.Environment
+import com.google.ai.edge.litert.LiteRtException
 import com.google.ai.edge.litert.TensorBuffer
+import com.nous.camera.core.model.NeuralModelId
+import com.nous.camera.core.model.NousModelCatalog
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -16,7 +20,8 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 /**
- * 8 spatial Zero-DCE curve parameter maps A_1..A_8 produced at proxy resolution (<= 384p).
+ * Spatial Zero-DCE outputs produced at proxy resolution (<= 512p): either direct blended
+ * RGB output ([enhancedRgb512] + [inputRgb512]) or 8 analytical curve maps ([maps]).
  */
 data class CurveParameterMaps(
     val width: Int,
@@ -24,6 +29,8 @@ data class CurveParameterMaps(
     val maps: Array<FloatArray>,
     val activeAccelerator: String,
     val inferenceDurationMs: Long,
+    val enhancedRgb512: FloatArray? = null,
+    val inputRgb512: FloatArray? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -32,7 +39,9 @@ data class CurveParameterMaps(
             height == other.height &&
             maps.contentDeepEquals(other.maps) &&
             activeAccelerator == other.activeAccelerator &&
-            inferenceDurationMs == other.inferenceDurationMs
+            inferenceDurationMs == other.inferenceDurationMs &&
+            enhancedRgb512.contentEquals(other.enhancedRgb512) &&
+            inputRgb512.contentEquals(other.inputRgb512)
     }
 
     override fun hashCode(): Int {
@@ -41,6 +50,8 @@ data class CurveParameterMaps(
         result = 31 * result + maps.contentDeepHashCode()
         result = 31 * result + activeAccelerator.hashCode()
         result = 31 * result + inferenceDurationMs.hashCode()
+        result = 31 * result + (enhancedRgb512?.contentHashCode() ?: 0)
+        result = 31 * result + (inputRgb512?.contentHashCode() ?: 0)
         return result
     }
 }
@@ -152,16 +163,22 @@ object SciAnalyticalCurveEstimator {
 }
 
 /**
- * Single-thread-confined LiteRT 2.3.0 CompiledModel runner for Zero-DCE++ curve estimation,
- * with automatic fallback to [SciAnalyticalCurveEstimator] when no .tflite model is bundled
- * or when hardware initialization fails.
+ * Single-thread-confined LiteRT 2.3.0 CompiledModel runner for Zero-DCE++ tonal enhancement,
+ * loading downloaded .tflite models on demand with GPU -> CPU XNNPACK fallback and automatic
+ * fallback to [SciAnalyticalCurveEstimator] when no downloaded model is available.
  */
 class LiteRtZeroDceRunner(
     private val context: Context,
+    private val resolveModelPath: () -> String? = { null },
 ) : AutoCloseable {
 
+    @Volatile
+    private var executorThread: Thread? = null
     private val executor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "nous-litert-zero-dce").apply { isDaemon = true }
+        Thread(runnable, "nous-litert-zero-dce").apply {
+            isDaemon = true
+            executorThread = this
+        }
     }
     private val liteRtDispatcher = executor.asCoroutineDispatcher()
     private val closed = AtomicBoolean(false)
@@ -170,8 +187,11 @@ class LiteRtZeroDceRunner(
     private var compiledModel: CompiledModel? = null
     private val inputBuffers = mutableListOf<TensorBuffer>()
     private val outputBuffers = mutableListOf<TensorBuffer>()
-    private var initialized = false
+    private var loadedModelPath: String? = null
+    private var failedLoadPath: String? = null
     private var usingLiteRt = false
+
+    @Volatile
     private var activeAcceleratorLabel = ACCELERATOR_SCI_CPU
 
     suspend fun estimateCurveMaps(
@@ -181,7 +201,7 @@ class LiteRtZeroDceRunner(
         strength: Float,
         isOverexposed: Boolean,
     ): CurveParameterMaps = withContext(liteRtDispatcher) {
-        ensureInitializedOnSingleThread()
+        ensureLoadedForCurrentPathOnSingleThread()
 
         if (usingLiteRt && !isOverexposed) {
             val liteRtResult = runCatching {
@@ -212,52 +232,124 @@ class LiteRtZeroDceRunner(
 
     fun currentAcceleratorLabel(): String = activeAcceleratorLabel
 
-    private fun ensureInitializedOnSingleThread() {
-        if (initialized || closed.get()) return
-        initialized = true
+    fun invalidateLoadedModel() {
+        if (closed.get()) return
+        val resetBlock = {
+            closeModelAndBuffers()
+            loadedModelPath = null
+            failedLoadPath = null
+            usingLiteRt = false
+            activeAcceleratorLabel = ACCELERATOR_SCI_CPU
+        }
+        if (Thread.currentThread() === executorThread) {
+            resetBlock()
+            return
+        }
+        val future = runCatching { executor.submit(resetBlock) }.getOrNull()
+        runCatching { future?.get(2, TimeUnit.SECONDS) }
+    }
 
-        if (!hasAsset(MODEL_ASSET_PATH)) {
+    private fun ensureLoadedForCurrentPathOnSingleThread() {
+        if (closed.get()) return
+
+        val candidatePath = resolveModelPath()
+            ?.takeIf { File(it).isFile }
+            ?: defaultDownloadedPathIfExists(NeuralModelId.ZERO_DCE_FP16)
+
+        if (candidatePath == null) {
+            if (loadedModelPath != null || usingLiteRt) {
+                closeModelAndBuffers()
+            }
+            loadedModelPath = null
+            failedLoadPath = null
             usingLiteRt = false
             activeAcceleratorLabel = ACCELERATOR_SCI_CPU
             return
         }
 
-        try {
-            val env = Environment.create()
-            environment = env
-            val options = CompiledModel.Options(Accelerator.GPU, Accelerator.CPU)
-            val model = CompiledModel.create(
-                context.assets,
-                MODEL_ASSET_PATH,
-                options,
-                env,
-            )
-            compiledModel = model
+        if (candidatePath == loadedModelPath && usingLiteRt && compiledModel != null) {
+            return
+        }
 
-            try {
-                inputBuffers += model.createInputBuffers()
-                outputBuffers += model.createOutputBuffers()
-                if (inputBuffers.isEmpty() || outputBuffers.isEmpty()) {
-                    throw IllegalStateException("LiteRT model produced empty tensor buffers")
-                }
-                // Warm-up run: measure model.run() + readFloat() together as required.
-                inputBuffers[0].writeFloat(FloatArray(LITERT_INPUT_FLOATS))
-                model.run(inputBuffers, outputBuffers)
-                outputBuffers[0].readFloat()
-
-                usingLiteRt = true
-                activeAcceleratorLabel = ACCELERATOR_LITERT_GPU_CPU
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                closeLiteRtHandles()
-                usingLiteRt = false
-                activeAcceleratorLabel = ACCELERATOR_SCI_CPU
-            }
-        } catch (t: Throwable) {
-            if (t is CancellationException) throw t
-            closeLiteRtHandles()
+        if (candidatePath == failedLoadPath) {
             usingLiteRt = false
             activeAcceleratorLabel = ACCELERATOR_SCI_CPU
+            return
+        }
+
+        closeModelAndBuffers()
+        loadedModelPath = null
+        usingLiteRt = false
+
+        val env = environment ?: runCatching { Environment.create() }.getOrElse { t ->
+            if (t is CancellationException) throw t
+            failedLoadPath = candidatePath
+            activeAcceleratorLabel = ACCELERATOR_SCI_CPU
+            return
+        }.also { environment = it }
+
+        val gpuSuccess = tryCreateAndWarmUp(
+            path = candidatePath,
+            options = CompiledModel.Options(Accelerator.GPU),
+            env = env,
+            acceleratorLabel = ACCELERATOR_LITERT_GPU,
+        )
+        if (gpuSuccess) {
+            loadedModelPath = candidatePath
+            failedLoadPath = null
+            return
+        }
+
+        val cpuOptions = buildXnnPackCpuOptions(
+            context = context,
+            modelFileName = NeuralModelId.ZERO_DCE_FP16.fileName,
+        )
+        val cpuSuccess = tryCreateAndWarmUp(
+            path = candidatePath,
+            options = cpuOptions,
+            env = env,
+            acceleratorLabel = ACCELERATOR_LITERT_CPU_XNNPACK,
+        )
+        if (cpuSuccess) {
+            loadedModelPath = candidatePath
+            failedLoadPath = null
+            return
+        }
+
+        failedLoadPath = candidatePath
+        usingLiteRt = false
+        activeAcceleratorLabel = ACCELERATOR_SCI_CPU
+    }
+
+    private fun tryCreateAndWarmUp(
+        path: String,
+        options: CompiledModel.Options,
+        env: Environment,
+        acceleratorLabel: String,
+    ): Boolean {
+        return try {
+            val model = CompiledModel.create(path, options, env)
+            compiledModel = model
+            inputBuffers += model.createInputBuffers()
+            outputBuffers += model.createOutputBuffers()
+            if (inputBuffers.isEmpty() || outputBuffers.isEmpty()) {
+                throw IllegalStateException("LiteRT model produced empty tensor buffers")
+            }
+            // Warm-up run: measure model.run() + readFloat() together as required.
+            inputBuffers[0].writeFloat(FloatArray(LITERT_INPUT_FLOATS))
+            model.run(inputBuffers, outputBuffers)
+            outputBuffers[0].readFloat()
+
+            usingLiteRt = true
+            activeAcceleratorLabel = acceleratorLabel
+            true
+        } catch (e: LiteRtException) {
+            closeModelAndBuffers()
+            false
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            closeModelAndBuffers()
+            false
         }
     }
 
@@ -269,14 +361,32 @@ class LiteRtZeroDceRunner(
     ): CurveParameterMaps? {
         val model = compiledModel ?: return null
         if (inputBuffers.isEmpty() || outputBuffers.isEmpty()) return null
+        if (proxyWidth <= 0 || proxyHeight <= 0 || proxyArgb.size < proxyWidth * proxyHeight) return null
 
-        val inputFloats = prepareRgbInput384(proxyArgb, proxyWidth, proxyHeight)
+        val inputFloats = prepareRgbInput512(proxyArgb, proxyWidth, proxyHeight)
         val startMs = SystemClock.elapsedRealtime()
         inputBuffers[0].writeFloat(inputFloats)
         model.run(inputBuffers, outputBuffers)
         // Always include output buffer readFloat() in measured GPU/CPU latency.
         val rawOutput = outputBuffers[0].readFloat()
         val elapsedMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
+
+        if (rawOutput.size == LITERT_INPUT_FLOATS) {
+            val clampedStrength = strength.coerceIn(0f, 1f)
+            val blended = FloatArray(LITERT_INPUT_FLOATS) { idx ->
+                val base = inputFloats[idx]
+                (base + (rawOutput[idx] - base) * clampedStrength).coerceIn(0f, 1f)
+            }
+            return CurveParameterMaps(
+                width = LITERT_SIZE,
+                height = LITERT_SIZE,
+                maps = emptyArray(),
+                activeAccelerator = activeAcceleratorLabel,
+                inferenceDurationMs = elapsedMs,
+                enhancedRgb512 = blended,
+                inputRgb512 = inputFloats,
+            )
+        }
 
         val maps = extractEightCurveMaps(rawOutput, strength) ?: return null
         return CurveParameterMaps(
@@ -288,7 +398,7 @@ class LiteRtZeroDceRunner(
         )
     }
 
-    private fun prepareRgbInput384(
+    private fun prepareRgbInput512(
         proxyArgb: IntArray,
         proxyWidth: Int,
         proxyHeight: Int,
@@ -336,13 +446,10 @@ class LiteRtZeroDceRunner(
         }
     }
 
-    private fun hasAsset(path: String): Boolean {
-        return runCatching {
-            context.assets.open(path).use { true }
-        }.getOrDefault(false)
-    }
+    private fun defaultDownloadedPathIfExists(id: NeuralModelId): String? =
+        resolveDownloadedLiteRtModelPath(context, id)
 
-    private fun closeLiteRtHandles() {
+    private fun closeModelAndBuffers() {
         (inputBuffers + outputBuffers).forEach { buffer ->
             runCatching { buffer.close() }
         }
@@ -350,8 +457,14 @@ class LiteRtZeroDceRunner(
         outputBuffers.clear()
         runCatching { compiledModel?.close() }
         compiledModel = null
+    }
+
+    private fun closeLiteRtHandles() {
+        closeModelAndBuffers()
         runCatching { environment?.close() }
         environment = null
+        loadedModelPath = null
+        usingLiteRt = false
     }
 
     override fun close() {
@@ -365,10 +478,56 @@ class LiteRtZeroDceRunner(
     }
 
     companion object {
-        const val MODEL_ASSET_PATH = "models/zero_dce.tflite"
-        const val LITERT_SIZE = 384
+        const val LITERT_SIZE = 512
         const val LITERT_INPUT_FLOATS = LITERT_SIZE * LITERT_SIZE * 3
-        const val ACCELERATOR_LITERT_GPU_CPU = "LiteRT 2.3.0 GPU/CPU"
-        const val ACCELERATOR_SCI_CPU = "Motor de Curvas SCI/Zero-DCE Nativo (CPU)"
+        const val ACCELERATOR_LITERT_GPU = "LiteRT 2.3.0 GPU (Zero-DCE FP16)"
+        const val ACCELERATOR_LITERT_CPU_XNNPACK = "LiteRT 2.3.0 CPU XNNPACK (Zero-DCE FP16)"
+        const val ACCELERATOR_SCI_CPU = "Motor Analítico SCI/Zero-DCE (CPU)"
     }
+}
+
+internal fun resolveDownloadedLiteRtModelPath(context: Context, id: NeuralModelId): String? {
+    val spec = NousModelCatalog.specFor(id)
+    val file = File(File(context.noBackupFilesDir, "models"), spec.fileName)
+    if (!file.isFile || file.length() != spec.sizeBytes) return null
+    val hasValidMagic = runCatching {
+        file.inputStream().use { input ->
+            val header = ByteArray(8)
+            var totalRead = 0
+            while (totalRead < 8) {
+                val read = input.read(header, totalRead, 8 - totalRead)
+                if (read <= 0) break
+                totalRead += read
+            }
+            totalRead == 8 &&
+                header[4] == 'T'.code.toByte() &&
+                header[5] == 'F'.code.toByte() &&
+                header[6] == 'L'.code.toByte() &&
+                header[7] == '3'.code.toByte()
+        }
+    }.getOrDefault(false)
+    return if (hasValidMagic) file.absolutePath else null
+}
+
+internal fun buildXnnPackCpuOptions(
+    context: Context,
+    modelFileName: String,
+    cacheVersion: String = "v1",
+): CompiledModel.Options = CompiledModel.Options(Accelerator.CPU).apply {
+    val prefix = "$modelFileName-"
+    val cacheFile = File(context.codeCacheDir, "$prefix$cacheVersion.xnnpack_cache")
+    context.codeCacheDir.listFiles()?.forEach { existing ->
+        if (
+            existing.name.startsWith(prefix) &&
+            existing.name.endsWith(".xnnpack_cache") &&
+            existing != cacheFile
+        ) {
+            existing.delete()
+        }
+    }
+    cpuOptions = CompiledModel.CpuOptions(
+        numThreads = 4,
+        xnnPackFlags = 0x23,
+        xnnPackWeightCachePath = cacheFile.path,
+    )
 }

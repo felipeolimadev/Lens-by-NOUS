@@ -1,5 +1,6 @@
 package com.nous.camera.feature.reveal
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,11 +12,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +46,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nous.camera.core.designsystem.OpticalDimensions
 import com.nous.camera.core.designsystem.components.CompareMode
@@ -53,7 +58,7 @@ import com.nous.camera.core.designsystem.components.VernierIntensityDial
 import com.nous.camera.core.designsystem.spacing
 
 /**
- * Sala de Revelacao (RevealScreen) conectada ao [RevealViewModel].
+ * Sala de Revelação (RevealScreen) conectada ao [RevealViewModel].
  */
 @Composable
 fun RevealScreen(
@@ -61,6 +66,7 @@ fun RevealScreen(
     onBack: () -> Unit,
     onOpenRoll: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenModelSettings: (() -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -90,11 +96,12 @@ fun RevealScreen(
         onSavePhoto = viewModel::onSavePhoto,
         onRetry = viewModel::onRetry,
         modifier = modifier,
+        onOpenModelSettings = onOpenModelSettings,
     )
 }
 
 /**
- * Conteudo stateless da Sala de Revelacao cobrindo Processing, Loaded e Error.
+ * Conteúdo stateless da Sala de Revelação cobrindo Processing, Loaded e Error.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,6 +116,7 @@ fun RevealScreenContent(
     onSavePhoto: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenModelSettings: (() -> Unit)? = null,
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -117,7 +125,7 @@ fun RevealScreenContent(
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        text = "Sala de Revelacao",
+                        text = "Sala de Revelação",
                         style = MaterialTheme.typography.titleMedium,
                     )
                 },
@@ -166,6 +174,7 @@ fun RevealScreenContent(
                         onCompareModeChange = onCompareModeChange,
                         onSplitFractionChange = onSplitFractionChange,
                         onSavePhoto = onSavePhoto,
+                        onOpenModelSettings = onOpenModelSettings,
                     )
                 }
 
@@ -197,7 +206,7 @@ private fun ProcessingContent(
         if (previewImage != null) {
             Image(
                 bitmap = previewImage,
-                contentDescription = "Fotografia original em analise",
+                contentDescription = "Fotografia original em análise",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
@@ -240,6 +249,7 @@ private fun LoadedContent(
     onCompareModeChange: (CompareMode) -> Unit,
     onSplitFractionChange: (Float) -> Unit,
     onSavePhoto: () -> Unit,
+    onOpenModelSettings: (() -> Unit)? = null,
 ) {
     val spacing = MaterialTheme.spacing
     val haptic = LocalHapticFeedback.current
@@ -249,6 +259,12 @@ private fun LoadedContent(
     val enhancedImage = remember(state.result.enhancedPreview) {
         state.result.enhancedPreview.asImageBitmap()
     }
+    val activeAccelerator = state.result.qualityReport.activeAccelerator
+    val showGpuModelsPrompt = onOpenModelSettings != null && (
+        activeAccelerator.contains("Analítico", ignoreCase = true) ||
+            activeAccelerator.contains("Analitico", ignoreCase = true) ||
+            activeAccelerator.contains("Nativo", ignoreCase = true)
+        )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -281,6 +297,12 @@ private fun LoadedContent(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(spacing.s3),
             ) {
+                if (showGpuModelsPrompt) {
+                    ModelSettingsPromptButton(
+                        onClick = onOpenModelSettings!!,
+                    )
+                }
+
                 DiagnosticTelemetryStrip(
                     plan = state.result.plan,
                     qualityReport = state.result.qualityReport,
@@ -332,6 +354,53 @@ private fun LoadedContent(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ModelSettingsPromptButton(
+    onClick: () -> Unit,
+) {
+    val spacing = MaterialTheme.spacing
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = OpticalDimensions.touchTargetMin),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(
+            width = OpticalDimensions.hairline,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.s3, vertical = spacing.s2)
+                .semantics(mergeDescendants = true) {},
+            horizontalArrangement = Arrangement.spacedBy(spacing.s2),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Tune,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(OpticalDimensions.iconSmall),
+            )
+            Text(
+                text = "Modelos GPU do Hugging Face disponíveis em Ajustes",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(OpticalDimensions.iconMedium),
+            )
         }
     }
 }

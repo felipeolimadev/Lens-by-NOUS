@@ -25,8 +25,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * ViewModel da Sala de Revelacao responsavel pelo pipeline em 4 estagios,
- * dial Vernier em tempo real, exportacao com EXIF e registro no Rolo NOUS.
+ * ViewModel da Sala de Revelação responsável pelo pipeline em 4 estágios,
+ * dial Vernier em tempo real, exportação com EXIF e registro no Rolo NOUS.
  */
 class RevealViewModel(
     private val sourceUriString: String,
@@ -170,7 +170,7 @@ class RevealViewModel(
                         current.copy(
                             isSaving = false,
                             snackbarEvent = RevealSnackbarEvent(
-                                message = error.message ?: "Nao foi possivel salvar a foto na galeria.",
+                                message = error.message ?: "Não foi possível salvar a foto na galeria.",
                                 actionLabel = null,
                                 isError = true,
                             ),
@@ -242,9 +242,9 @@ class RevealViewModel(
                 throw cancelled
             } catch (error: Throwable) {
                 _uiState.value = RevealUiState.Error(
-                    title = "Nao foi possivel revelar a foto",
+                    title = "Não foi possível revelar a foto",
                     message = error.message
-                        ?: "O arquivo selecionado parece incompleto ou em formato nao suportado.",
+                        ?: "O arquivo selecionado parece incompleto ou em formato não suportado.",
                 )
             }
         }

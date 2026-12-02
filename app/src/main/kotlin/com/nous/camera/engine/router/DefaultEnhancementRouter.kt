@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 class DefaultEnhancementRouter(
     private val zeroDceRunner: LiteRtZeroDceRunner,
     private val processor: NativeResolutionProcessor = NativeResolutionProcessor(),
+    private val vdsrRunner: LiteRtVdsrDetailRunner? = null,
 ) : EnhancementRouter {
 
     override suspend fun process(
@@ -50,7 +51,7 @@ class DefaultEnhancementRouter(
                 OperationType.EXPOSURE_CURVE_RECOVERY -> {
                     val isOverexposed = diagnosis.highlightClipRatio >= 0.04f ||
                         diagnosis.meanLuminance > 0.76f
-                    val proxy = buildCurveProxy(nativeBitmap)
+                    val proxy = buildProxy(nativeBitmap, CURVE_PROXY_MAX_SIDE_PX)
                     val curveMaps = zeroDceRunner.estimateCurveMaps(
                         proxyArgb = proxy.argb,
                         proxyWidth = proxy.width,
@@ -74,6 +75,7 @@ class DefaultEnhancementRouter(
                         height = height,
                         faces = diagnosis.faces,
                         strength = op.strength,
+                        subjectMask = diagnosis.subjectMask,
                     )
                 }
 
@@ -99,6 +101,26 @@ class DefaultEnhancementRouter(
                     )
                 }
 
+                OperationType.TONAL_S_CURVE_AND_PRESENCE -> {
+                    processor.applyTonalSCurveAndPresence(
+                        argb = argb,
+                        width = width,
+                        height = height,
+                        strength = op.strength,
+                        subjectMask = diagnosis.subjectMask,
+                    )
+                }
+
+                OperationType.SELECTIVE_COLOR_VIBRANCE -> {
+                    processor.applySelectiveColorVibrance(
+                        argb = argb,
+                        width = width,
+                        height = height,
+                        faces = diagnosis.faces,
+                        strength = op.strength,
+                    )
+                }
+
                 OperationType.SHADOW_CHROMA_DENOISE -> {
                     processor.applyShadowChromaDenoise(
                         argb = argb,
@@ -109,11 +131,29 @@ class DefaultEnhancementRouter(
                 }
 
                 OperationType.OPTICAL_MICRO_SHARPEN -> {
+                    val vdsrResidual = if (vdsrRunner != null) {
+                        workingBitmap.setPixels(argb, 0, width, 0, 0, width, height)
+                        val vdsrProxy = buildProxy(workingBitmap, VDSR_PROXY_MAX_SIDE_PX)
+                        vdsrRunner.estimateDetailResidual256(
+                            proxyArgb = vdsrProxy.argb,
+                            proxyWidth = vdsrProxy.width,
+                            proxyHeight = vdsrProxy.height,
+                        )
+                    } else {
+                        null
+                    }
+                    if (vdsrResidual != null) {
+                        val vdsrLabel = vdsrRunner?.currentAcceleratorLabel()
+                        if (!vdsrLabel.isNullOrBlank() && !activeAccelerator.contains(vdsrLabel)) {
+                            activeAccelerator = "$activeAccelerator + $vdsrLabel"
+                        }
+                    }
                     processor.applyOpticalMicroSharpen(
                         argb = argb,
                         width = width,
                         height = height,
                         strength = op.strength,
+                        vdsrResidual256 = vdsrResidual,
                     )
                 }
             }
@@ -129,16 +169,16 @@ class DefaultEnhancementRouter(
         )
     }
 
-    private fun buildCurveProxy(nativeBitmap: Bitmap): ProxyBuffer {
-        val maxSide = max(nativeBitmap.width, nativeBitmap.height)
-        val shouldScale = maxSide > CURVE_PROXY_MAX_SIDE_PX
+    private fun buildProxy(sourceBitmap: Bitmap, maxSidePx: Int): ProxyBuffer {
+        val maxSide = max(sourceBitmap.width, sourceBitmap.height)
+        val shouldScale = maxSide > maxSidePx
         val proxyBitmap = if (shouldScale) {
-            val scale = CURVE_PROXY_MAX_SIDE_PX.toFloat() / maxSide.toFloat()
-            val tw = (nativeBitmap.width * scale).roundToInt().coerceAtLeast(1)
-            val th = (nativeBitmap.height * scale).roundToInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(nativeBitmap, tw, th, true)
+            val scale = maxSidePx.toFloat() / maxSide.toFloat()
+            val tw = (sourceBitmap.width * scale).roundToInt().coerceAtLeast(1)
+            val th = (sourceBitmap.height * scale).roundToInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(sourceBitmap, tw, th, true)
         } else {
-            nativeBitmap
+            sourceBitmap
         }
         return try {
             val pw = proxyBitmap.width
@@ -147,7 +187,7 @@ class DefaultEnhancementRouter(
             proxyBitmap.getPixels(px, 0, pw, 0, 0, pw, ph)
             ProxyBuffer(pw, ph, px)
         } finally {
-            if (shouldScale && proxyBitmap !== nativeBitmap && !proxyBitmap.isRecycled) {
+            if (shouldScale && proxyBitmap !== sourceBitmap && !proxyBitmap.isRecycled) {
                 proxyBitmap.recycle()
             }
         }
@@ -160,6 +200,7 @@ class DefaultEnhancementRouter(
     )
 
     companion object {
-        private const val CURVE_PROXY_MAX_SIDE_PX = 384
+        private const val CURVE_PROXY_MAX_SIDE_PX = 512
+        private const val VDSR_PROXY_MAX_SIDE_PX = 256
     }
 }

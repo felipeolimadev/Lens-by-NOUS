@@ -90,7 +90,7 @@ private fun createPortraitResult(): EnhancementResult {
                 PlannedOperation(
                     type = OperationType.EXPOSURE_CURVE_RECOVERY,
                     strength = 0.72f,
-                    rationale = "Luminancia baixa no plano principal.",
+                    rationale = "Luminância baixa no plano principal.",
                 ),
                 PlannedOperation(
                     type = OperationType.PORTRAIT_SELECTIVE_FILL,
@@ -101,7 +101,7 @@ private fun createPortraitResult(): EnhancementResult {
             skipped = listOf(
                 SkippedOperation(
                     type = OperationType.OPTICAL_MICRO_SHARPEN,
-                    reason = "Nitidez original preservada: foco nitido detectado.",
+                    reason = "Nitidez original preservada: foco nítido detectado.",
                 ),
             ),
         ),
@@ -153,7 +153,7 @@ private fun createBalancedResult(): EnhancementResult {
             skipped = listOf(
                 SkippedOperation(
                     type = OperationType.EXPOSURE_CURVE_RECOVERY,
-                    reason = "Exposicao media dentro da faixa ideal.",
+                    reason = "Exposição média dentro da faixa ideal.",
                 ),
             ),
         ),
@@ -163,9 +163,9 @@ private fun createBalancedResult(): EnhancementResult {
             highlightClipDelta = 0f,
             skinHueLocked = false,
             recommendedAlpha = 1.0f,
-            adjustmentNotes = listOf("Foto original preservada sem alteracoes."),
+            adjustmentNotes = listOf("Foto original preservada sem alterações."),
             totalProcessingMs = 28L,
-            activeAccelerator = "CPU XNNPACK",
+            activeAccelerator = "Motor Analítico Nativo",
         ),
         originalPreview = orig,
         enhancedPreview = orig,
@@ -286,6 +286,7 @@ private fun RevealBalancedLoadedDarkPreview() {
             onSplitFractionChange = {},
             onSavePhoto = {},
             onRetry = {},
+            onOpenModelSettings = {},
         )
     }
 }
@@ -310,6 +311,7 @@ private fun RevealBalancedLoadedLightPreview() {
             onSplitFractionChange = {},
             onSavePhoto = {},
             onRetry = {},
+            onOpenModelSettings = {},
         )
     }
 }
@@ -320,8 +322,8 @@ private fun RevealErrorDarkPreview() {
     NousTheme(themeMode = ThemeMode.DARK) {
         RevealScreenContent(
             uiState = RevealUiState.Error(
-                title = "Nao foi possivel revelar a foto",
-                message = "O arquivo selecionado parece incompleto ou em formato nao suportado.",
+                title = "Não foi possível revelar a foto",
+                message = "O arquivo selecionado parece incompleto ou em formato não suportado.",
             ),
             isImported = true,
             snackbarHostState = remember { SnackbarHostState() },
@@ -341,8 +343,8 @@ private fun RevealErrorLightPreview() {
     NousTheme(themeMode = ThemeMode.LIGHT) {
         RevealScreenContent(
             uiState = RevealUiState.Error(
-                title = "Nao foi possivel revelar a foto",
-                message = "O arquivo selecionado parece incompleto ou em formato nao suportado.",
+                title = "Não foi possível revelar a foto",
+                message = "O arquivo selecionado parece incompleto ou em formato não suportado.",
             ),
             isImported = true,
             snackbarHostState = remember { SnackbarHostState() },

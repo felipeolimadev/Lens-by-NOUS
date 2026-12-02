@@ -27,6 +27,39 @@ data class FaceRegion(
 )
 
 /**
+ * Máscara contínua de sujeito vs fundo normalizada para separar assunto sem halos.
+ */
+data class SubjectMask(
+    val width: Int,
+    val height: Int,
+    val alpha: FloatArray,
+    val subjectLuminance: Float,
+    val backgroundLuminance: Float,
+    val coverageRatio: Float,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SubjectMask) return false
+        return width == other.width &&
+            height == other.height &&
+            alpha.contentEquals(other.alpha) &&
+            subjectLuminance == other.subjectLuminance &&
+            backgroundLuminance == other.backgroundLuminance &&
+            coverageRatio == other.coverageRatio
+    }
+
+    override fun hashCode(): Int {
+        var result = width
+        result = 31 * result + height
+        result = 31 * result + alpha.contentHashCode()
+        result = 31 * result + subjectLuminance.hashCode()
+        result = 31 * result + backgroundLuminance.hashCode()
+        result = 31 * result + coverageRatio.hashCode()
+        return result
+    }
+}
+
+/**
  * Leitura leve de cena gerada no visor em baixa resolução (~4 fps).
  */
 data class LiveSceneHint(
@@ -35,6 +68,7 @@ data class LiveSceneHint(
     val meanLuminance: Float,
     val hasFace: Boolean,
     val highlightClipRatio: Float,
+    val faceBoxes: List<NormalizedRect> = emptyList(),
 )
 
 /**
@@ -59,6 +93,8 @@ data class ImageDiagnosis(
     val isIntentionalLowKeyNight: Boolean,
     val sceneProfile: SceneProfile,
     val analysisDurationMs: Long,
+    val midtoneStdDev: Float = 0.22f,
+    val subjectMask: SubjectMask? = null,
 ) {
     val hasPortrait: Boolean get() = faces.isNotEmpty()
     val minFaceLuminance: Float? get() = faces.minOfOrNull { it.faceLuminance }

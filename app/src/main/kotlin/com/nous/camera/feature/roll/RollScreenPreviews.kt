@@ -18,7 +18,7 @@ private val samplePhotos = listOf(
         sceneProfile = SceneProfile.BACKLIT_PORTRAIT,
         summaryLabel = "Contraluz no rosto: 2 ajustes aplicados",
         appliedOperations = listOf("Preenchimento facial", "Contraste local LAB"),
-        skippedOperations = listOf("Micro-nitidez optica: Nitidez original preservada"),
+        skippedOperations = listOf("Micro-nitidez óptica: Nitidez original preservada"),
         appliedIntensityPercent = 100,
         hasPortrait = true,
         isLowLight = false,
@@ -34,7 +34,7 @@ private val samplePhotos = listOf(
         createdAtEpochMs = 1_733_004_000_000L,
         sceneProfile = SceneProfile.LOW_LIGHT,
         summaryLabel = "Baixa luz: 2 ajustes aplicados",
-        appliedOperations = listOf("Curva tonal e exposicao", "Reducao de ruido cromatico"),
+        appliedOperations = listOf("Curva tonal e exposição", "Redução de ruído cromático"),
         skippedOperations = listOf("Preenchimento facial: Nenhum rosto detectado"),
         appliedIntensityPercent = 85,
         hasPortrait = false,
@@ -52,7 +52,7 @@ private val samplePhotos = listOf(
         sceneProfile = SceneProfile.BALANCED,
         summaryLabel = "Luz e cor equilibradas: fotografia preservada intacta",
         appliedOperations = emptyList(),
-        skippedOperations = listOf("Fotografia ja equilibrada em exposicao, contraste e cor."),
+        skippedOperations = listOf("Fotografia já equilibrada em exposição, contraste e cor."),
         appliedIntensityPercent = 100,
         hasPortrait = false,
         isLowLight = false,
@@ -111,6 +111,16 @@ private fun RollLoadedLightPreview() {
 private fun RollLoadedExpandedDarkPreview() {
     RollPreviewShell(
         themeMode = ThemeMode.DARK,
+        uiState = RollUiState.Loaded(samplePhotos),
+        selectedPhotoId = 1L,
+    )
+}
+
+@Preview(name = "Roll Loaded Expanded - Light", showBackground = true, widthDp = 960, heightDp = 640)
+@Composable
+private fun RollLoadedExpandedLightPreview() {
+    RollPreviewShell(
+        themeMode = ThemeMode.LIGHT,
         uiState = RollUiState.Loaded(samplePhotos),
         selectedPhotoId = 1L,
     )
@@ -177,7 +187,7 @@ private fun RollLoadingLightPreview() {
 private fun RollErrorDarkPreview() {
     RollPreviewShell(
         themeMode = ThemeMode.DARK,
-        uiState = RollUiState.Error("Banco de registros local indisponivel no momento."),
+        uiState = RollUiState.Error("Banco de registros local indisponível no momento."),
     )
 }
 
@@ -186,6 +196,6 @@ private fun RollErrorDarkPreview() {
 private fun RollErrorLightPreview() {
     RollPreviewShell(
         themeMode = ThemeMode.LIGHT,
-        uiState = RollUiState.Error("Banco de registros local indisponivel no momento."),
+        uiState = RollUiState.Error("Banco de registros local indisponível no momento."),
     )
 }

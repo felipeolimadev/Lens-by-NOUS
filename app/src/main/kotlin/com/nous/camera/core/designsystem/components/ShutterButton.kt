@@ -30,8 +30,8 @@ import com.nous.camera.core.designsystem.OpticalDimensions
 import com.nous.camera.core.designsystem.rememberIsReducedMotion
 
 /**
- * Obturador optico de anel duplo (72.dp), com anel externo em Prata Selenio,
- * filete interno em Ambar Fosforo, feedback tatil imediato e bloqueio de duplo disparo.
+ * Obturador óptico de anel duplo (72.dp), com anel externo em Prata Selênio,
+ * filete interno em Âmbar Fósforo, feedback tátil imediato e bloqueio de duplo disparo.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

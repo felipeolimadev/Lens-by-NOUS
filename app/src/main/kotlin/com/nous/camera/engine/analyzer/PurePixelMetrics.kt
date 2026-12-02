@@ -36,6 +36,7 @@ data class PixelMetricsResult(
     val labMeanA: Float,
     val labMeanB: Float,
     val saturationMean: Float,
+    val midtoneStdDev: Float = 0.22f,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -54,7 +55,8 @@ data class PixelMetricsResult(
             labMeanL == other.labMeanL &&
             labMeanA == other.labMeanA &&
             labMeanB == other.labMeanB &&
-            saturationMean == other.saturationMean
+            saturationMean == other.saturationMean &&
+            midtoneStdDev == other.midtoneStdDev
     }
 
     override fun hashCode(): Int {
@@ -73,6 +75,7 @@ data class PixelMetricsResult(
         result = 31 * result + labMeanA.hashCode()
         result = 31 * result + labMeanB.hashCode()
         result = 31 * result + saturationMean.hashCode()
+        result = 31 * result + midtoneStdDev.hashCode()
         return result
     }
 }
@@ -156,6 +159,14 @@ object PurePixelMetrics {
         }
 
         val meanLuminance = (sumY / totalPixels).toFloat()
+        var sumSqDiff = 0.0
+        for (i in 0 until totalPixels) {
+            val diff = lumaMap[i] - meanLuminance
+            sumSqDiff += diff * diff
+        }
+        val midtoneStdDev = sqrt((sumSqDiff / totalPixels).coerceAtLeast(0.0))
+            .toFloat()
+            .coerceIn(0f, 0.5f)
         val p05Luminance = percentileFromHistogram(histogram, totalPixels, 0.05f)
         val p95Luminance = percentileFromHistogram(histogram, totalPixels, 0.95f)
         val shadowClipRatio = shadowClipCount.toFloat() / totalPixels
@@ -190,6 +201,7 @@ object PurePixelMetrics {
             labMeanA = (sumA / totalPixels).toFloat(),
             labMeanB = (sumB / totalPixels).toFloat(),
             saturationMean = (sumSat / totalPixels).toFloat(),
+            midtoneStdDev = midtoneStdDev,
         )
     }
 

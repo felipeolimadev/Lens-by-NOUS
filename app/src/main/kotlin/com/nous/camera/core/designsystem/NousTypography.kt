@@ -7,21 +7,28 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.nous.camera.R
 
 /**
- * Familia geometrica Sans-Serif para titulos, rotulos e leitura humana.
- * Utiliza FontFamily.SansSerif ate que arquivos de fonte Plus Jakarta Sans sejam empacotados.
+ * Família geométrica Sans-Serif (Plus Jakarta Sans) para títulos, rótulos e leitura humana.
  */
-val NousSansFontFamily: FontFamily = FontFamily.SansSerif
+val NousSansFontFamily: FontFamily = FontFamily(
+    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
+)
 
 /**
- * Familia monoespacada exclusiva para telemetria numerica tabular (EV, %, ms, EXIF).
- * Nunca usar em titulos de secao ou cabecalhos.
+ * Família monoespaçada (JetBrains Mono) exclusiva para telemetria numérica tabular (EV, %, ms, EXIF).
+ * Nunca usar em títulos de seção ou cabeçalhos.
  */
-val NousMonoFontFamily: FontFamily = FontFamily.Monospace
+val NousMonoFontFamily: FontFamily = FontFamily(
+    Font(R.font.jetbrains_mono_medium, FontWeight.Medium),
+)
 
 val NousTypography = Typography(
     headlineSmall = TextStyle(

@@ -4,8 +4,11 @@ import com.google.common.truth.Truth.assertThat
 import com.nous.camera.core.model.FaceRegion
 import com.nous.camera.core.model.NormalizedRect
 import com.nous.camera.engine.analyzer.PurePixelMetrics
+import com.nous.camera.engine.router.CurveParameterMaps
+import com.nous.camera.engine.router.NativeResolutionProcessor
 import com.nous.camera.engine.router.PureLabClahe
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,5 +102,131 @@ class QualityValidatorTest {
         // Neutral a* and b* must remain near zero
         assertThat(abs(afterMetrics.labMeanA)).isLessThan(1.5f)
         assertThat(abs(afterMetrics.labMeanB)).isLessThan(1.5f)
+    }
+
+    @Test
+    fun tonalSCurve_expandsMidtoneSeparationWhilePreservingHighlightHeadroom() = runTest {
+        val w = 64
+        val h = 16
+        val argb = IntArray(w * h) { idx ->
+            val x = idx % w
+            val v = when {
+                x < 20 -> 82
+                x < 44 -> 160
+                else -> 232
+            }
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+
+        val lowMidBefore = PurePixelMetrics.rec709Luminance(argb[8 * w + 10])
+        val highMidBefore = PurePixelMetrics.rec709Luminance(argb[8 * w + 32])
+        val separationBefore = highMidBefore - lowMidBefore
+
+        val processor = NativeResolutionProcessor()
+        processor.applyTonalSCurveAndPresence(argb, w, h, strength = 0.85f)
+
+        val lowMidAfter = PurePixelMetrics.rec709Luminance(argb[8 * w + 10])
+        val highMidAfter = PurePixelMetrics.rec709Luminance(argb[8 * w + 32])
+        val separationAfter = highMidAfter - lowMidAfter
+        val highlightAfter = PurePixelMetrics.rec709Luminance(argb[8 * w + 54])
+
+        assertThat(separationAfter).isGreaterThan(separationBefore)
+        assertThat(highlightAfter).isLessThan(0.96f)
+        assertThat(PureQualityChecks.computeHighlightClipRatio(argb)).isEqualTo(0f)
+    }
+
+    @Test
+    fun selectiveColorVibrance_boostsMutedColorsAndProtectsSkinCorridor() = runTest {
+        val w = 48
+        val h = 24
+        val mutedColor = (0xFF shl 24) or (96 shl 16) or (122 shl 8) or 98
+        val skinColor = (0xFF shl 24) or (205 shl 16) or (155 shl 8) or 125
+        val argb = IntArray(w * h) { idx ->
+            if (idx % w < w / 2) mutedColor else skinColor
+        }
+        val face = FaceRegion(
+            boundsNormalized = NormalizedRect(0.50f, 0.0f, 1.0f, 1.0f),
+            faceLuminance = 0.65f,
+            skinChromaA = 14f,
+            skinChromaB = 22f,
+        )
+
+        val mutedBefore = PurePixelMetrics.rgbToLab(96, 122, 98)
+        val mutedChromaBefore = hypot(mutedBefore.a, mutedBefore.b)
+        val skinBefore = PurePixelMetrics.rgbToLab(205, 155, 125)
+
+        val processor = NativeResolutionProcessor()
+        processor.applySelectiveColorVibrance(argb, w, h, faces = listOf(face), strength = 0.90f)
+
+        val mutedPx = argb[(h / 2) * w + (w / 4)]
+        val mutedAfter = PurePixelMetrics.rgbToLab(
+            (mutedPx ushr 16) and 0xFF,
+            (mutedPx ushr 8) and 0xFF,
+            mutedPx and 0xFF,
+        )
+        val mutedChromaAfter = hypot(mutedAfter.a, mutedAfter.b)
+
+        val skinPx = argb[(h / 2) * w + (3 * w / 4)]
+        val skinAfter = PurePixelMetrics.rgbToLab(
+            (skinPx ushr 16) and 0xFF,
+            (skinPx ushr 8) and 0xFF,
+            skinPx and 0xFF,
+        )
+        val skinDeltaAb = hypot(skinAfter.a - skinBefore.a, skinAfter.b - skinBefore.b)
+
+        assertThat(mutedChromaAfter).isGreaterThan(mutedChromaBefore + 1.5f)
+        assertThat(skinDeltaAb).isLessThan(1.5f)
+        assertThat(mutedChromaAfter - mutedChromaBefore).isGreaterThan(skinDeltaAb * 2f)
+    }
+
+    @Test
+    fun guidedUpsampling_avoidsBrightSkyHaloNearDarkEdge() = runTest {
+        val w = 64
+        val h = 32
+        val darkPx = (0xFF shl 24) or (20 shl 16) or (20 shl 8) or 20
+        val skyPx = (0xFF shl 24) or (215 shl 16) or (215 shl 8) or 215
+        val argb = IntArray(w * h) { idx ->
+            if (idx % w < w / 2) darkPx else skyPx
+        }
+
+        val pW = 16
+        val pH = 16
+        val inputRgb = FloatArray(pW * pH * 3)
+        val enhancedRgb = FloatArray(pW * pH * 3)
+        for (py in 0 until pH) {
+            for (px in 0 until pW) {
+                val base = (py * pW + px) * 3
+                val isDark = px < pW / 2
+                val inVal = if (isDark) 20f / 255f else 215f / 255f
+                val enhVal = if (isDark) 60f / 255f else 215f / 255f
+                inputRgb[base] = inVal
+                inputRgb[base + 1] = inVal
+                inputRgb[base + 2] = inVal
+                enhancedRgb[base] = enhVal
+                enhancedRgb[base + 1] = enhVal
+                enhancedRgb[base + 2] = enhVal
+            }
+        }
+
+        val curveMaps = CurveParameterMaps(
+            width = pW,
+            height = pH,
+            maps = Array(8) { FloatArray(pW * pH) },
+            activeAccelerator = "Test-Guided",
+            inferenceDurationMs = 1L,
+            enhancedRgb512 = enhancedRgb,
+            inputRgb512 = inputRgb,
+        )
+
+        val processor = NativeResolutionProcessor()
+        processor.applyZeroDceCurveMaps(argb, w, h, curveMaps)
+
+        val darkEdgeLuma = PurePixelMetrics.rec709Luminance(argb[(h / 2) * w + (w / 2 - 1)])
+        val skyEdgeLuma = PurePixelMetrics.rec709Luminance(argb[(h / 2) * w + (w / 2)])
+        val skyInteriorLuma = PurePixelMetrics.rec709Luminance(argb[(h / 2) * w + (w - 8)])
+
+        assertThat(darkEdgeLuma).isGreaterThan(0.16f)
+        assertThat(skyEdgeLuma - skyInteriorLuma).isLessThan(0.08f)
+        assertThat(PureQualityChecks.computeHighlightClipRatio(argb)).isEqualTo(0f)
     }
 }

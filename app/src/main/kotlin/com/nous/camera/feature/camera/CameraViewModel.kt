@@ -3,10 +3,12 @@ package com.nous.camera.feature.camera
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nous.camera.core.model.LiveSceneHint
 import com.nous.camera.core.model.PhotoRecord
 import com.nous.camera.core.model.pipeline.ImageAnalyzer
 import com.nous.camera.core.model.repository.PhotoRepository
 import com.nous.camera.core.model.repository.PreferencesRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,9 +20,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * ViewModel do visor optico responsavel por permissao, controles de camera,
+ * ViewModel do visor óptico responsável por permissão, controles de câmera,
  * leitura leve de cena (~4 fps) e estado seguro de disparo.
  */
 class CameraViewModel(
@@ -48,7 +51,10 @@ class CameraViewModel(
             initialValue = true,
         )
 
+    @Volatile
     private var lastReadySnapshot = CameraUiState.Ready()
+    private val stateLock = Any()
+    private val isAnalyzingLiveFrame = AtomicBoolean(false)
     private var focusHideJob: Job? = null
 
     fun createCaptureFile(): Pair<File, Uri> = createTempCaptureFile()
@@ -117,15 +123,47 @@ class CameraViewModel(
             height = height,
             rotationDegrees = rotationDegrees,
         )
-        _uiState.update { current ->
-            when (current) {
-                is CameraUiState.Ready -> {
-                    val updated = current.copy(liveSceneHint = hint)
-                    lastReadySnapshot = updated
-                    updated
+        updateLiveSceneHint(hint)
+    }
+
+    fun onLiveFrameAnalyzed(
+        nv21Bytes: ByteArray,
+        lumaBytes: ByteArray,
+        width: Int,
+        height: Int,
+        rotationDegrees: Int,
+        isFrontCamera: Boolean,
+    ) {
+        if (!isAnalyzingLiveFrame.compareAndSet(false, true)) return
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                val hint = imageAnalyzer.analyzeLiveFrameWithFaces(
+                    nv21Bytes = nv21Bytes,
+                    lumaBytes = lumaBytes,
+                    width = width,
+                    height = height,
+                    rotationDegrees = rotationDegrees,
+                    isFrontCamera = isFrontCamera,
+                )
+                updateLiveSceneHint(hint)
+            } finally {
+                isAnalyzingLiveFrame.set(false)
+            }
+        }
+    }
+
+    private fun updateLiveSceneHint(hint: LiveSceneHint) {
+        synchronized(stateLock) {
+            _uiState.update { current ->
+                when (current) {
+                    is CameraUiState.Ready -> {
+                        val updated = current.copy(liveSceneHint = hint)
+                        lastReadySnapshot = updated
+                        updated
+                    }
+                    is CameraUiState.Capturing -> current.copy(liveSceneHint = hint)
+                    else -> current
                 }
-                is CameraUiState.Capturing -> current.copy(liveSceneHint = hint)
-                else -> current
             }
         }
     }

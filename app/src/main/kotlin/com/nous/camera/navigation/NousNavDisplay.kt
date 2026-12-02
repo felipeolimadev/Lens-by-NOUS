@@ -1,14 +1,46 @@
 package com.nous.camera.navigation
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Collections
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import androidx.window.core.layout.WindowSizeClass
+import com.nous.camera.core.designsystem.OpticalDimensions
+import com.nous.camera.core.designsystem.components.NousWordmark
+import com.nous.camera.core.designsystem.spacing
 import com.nous.camera.di.AppContainer
 import com.nous.camera.feature.camera.CameraScreen
 import com.nous.camera.feature.camera.CameraViewModel
@@ -19,8 +51,37 @@ import com.nous.camera.feature.roll.RollViewModel
 import com.nous.camera.feature.settings.SettingsScreen
 import com.nous.camera.feature.settings.SettingsViewModel
 
+private data class RailDestination(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val route: NousRoute,
+)
+
+private val railDestinations = listOf(
+    RailDestination(
+        label = "Visor",
+        selectedIcon = Icons.Filled.PhotoCamera,
+        unselectedIcon = Icons.Outlined.PhotoCamera,
+        route = NousRoute.CameraRoute,
+    ),
+    RailDestination(
+        label = "Rolo NOUS",
+        selectedIcon = Icons.Filled.Collections,
+        unselectedIcon = Icons.Outlined.Collections,
+        route = NousRoute.RollRoute,
+    ),
+    RailDestination(
+        label = "Calibração",
+        selectedIcon = Icons.Filled.Tune,
+        unselectedIcon = Icons.Outlined.Tune,
+        route = NousRoute.SettingsRoute,
+    ),
+)
+
 /**
- * Host principal de navegacao usando Jetpack Navigation 3 com ViewModels escopados por entrada.
+ * Host principal de navegação usando Jetpack Navigation 3 com ViewModels escopados por entrada
+ * e NavigationRail adaptativa em larguras médias ou expandidas (>= 600dp).
  */
 @Composable
 fun NousNavDisplay(
@@ -28,117 +89,221 @@ fun NousNavDisplay(
     modifier: Modifier = Modifier,
 ) {
     val backStack = remember { mutableStateListOf<NousRoute>(NousRoute.CameraRoute) }
-
-    NavDisplay(
-        backStack = backStack,
-        modifier = modifier,
-        onBack = {
-            if (backStack.size > 1) {
-                backStack.removeLastOrNull()
-            }
-        },
-        entryDecorators = listOf(
-            rememberSaveableStateHolderNavEntryDecorator(),
-            rememberViewModelStoreNavEntryDecorator(),
-        ),
-        entryProvider = entryProvider {
-            entry<NousRoute.CameraRoute> {
-                val cameraViewModel: CameraViewModel = viewModel(
-                    factory = appContainer.cameraViewModelFactory(),
-                )
-                CameraScreen(
-                    viewModel = cameraViewModel,
-                    onPhotoReadyForReveal = { uri, isImported ->
-                        backStack.add(
-                            NousRoute.RevealRoute(
-                                imageUri = uri,
-                                isImported = isImported,
-                            ),
-                        )
-                    },
-                    onOpenRoll = {
-                        if (backStack.lastOrNull() !is NousRoute.RollRoute) {
-                            backStack.add(NousRoute.RollRoute)
-                        }
-                    },
-                    onOpenSettings = {
-                        if (backStack.lastOrNull() !is NousRoute.SettingsRoute) {
-                            backStack.add(NousRoute.SettingsRoute)
-                        }
-                    },
-                )
-            }
-
-            entry<NousRoute.RevealRoute> { key ->
-                val revealViewModel: RevealViewModel = viewModel(
-                    key = "${key.imageUri}_${key.isImported}",
-                    factory = appContainer.revealViewModelFactory(
-                        sourceUriString = key.imageUri,
-                        isImported = key.isImported,
-                    ),
-                )
-                RevealScreen(
-                    viewModel = revealViewModel,
-                    onBack = {
-                        if (backStack.size > 1) {
-                            backStack.removeLastOrNull()
-                        }
-                    },
-                    onOpenRoll = {
-                        if (backStack.lastOrNull() !is NousRoute.RollRoute) {
-                            backStack.add(NousRoute.RollRoute)
-                        }
-                    },
-                )
-            }
-
-            entry<NousRoute.RollRoute> {
-                val rollViewModel: RollViewModel = viewModel(
-                    factory = appContainer.rollViewModelFactory(),
-                )
-                RollScreen(
-                    viewModel = rollViewModel,
-                    onBack = {
-                        if (backStack.size > 1) {
-                            backStack.removeLastOrNull()
-                        }
-                    },
-                    onOpenCamera = {
-                        backStack.clear()
-                        backStack.add(NousRoute.CameraRoute)
-                    },
-                    onImportFromGallery = { uri ->
-                        backStack.add(
-                            NousRoute.RevealRoute(
-                                imageUri = uri,
-                                isImported = true,
-                            ),
-                        )
-                    },
-                    onOpenPhotoInReveal = { uri ->
-                        backStack.add(
-                            NousRoute.RevealRoute(
-                                imageUri = uri,
-                                isImported = false,
-                            ),
-                        )
-                    },
-                )
-            }
-
-            entry<NousRoute.SettingsRoute> {
-                val settingsViewModel: SettingsViewModel = viewModel(
-                    factory = appContainer.settingsViewModelFactory(),
-                )
-                SettingsScreen(
-                    viewModel = settingsViewModel,
-                    onBack = {
-                        if (backStack.size > 1) {
-                            backStack.removeLastOrNull()
-                        }
-                    },
-                )
-            }
-        },
+    val windowSizeClass = currentWindowAdaptiveInfo().windowSizeClass
+    val isMediumOrExpanded = windowSizeClass.isWidthAtLeastBreakpoint(
+        WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND,
     )
+    val currentRoute = backStack.lastOrNull()
+    val showNavigationRail = isMediumOrExpanded && currentRoute !is NousRoute.RevealRoute
+
+    Row(modifier = modifier.fillMaxSize()) {
+        if (showNavigationRail) {
+            NousNavigationRail(
+                currentRoute = currentRoute,
+                onSelectRoute = { target ->
+                    navigateFromRail(backStack = backStack, target = target)
+                },
+            )
+            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+
+        val contentModifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .let { base ->
+                if (showNavigationRail) {
+                    base.consumeWindowInsets(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Start),
+                    )
+                } else {
+                    base
+                }
+            }
+
+        NavDisplay(
+            backStack = backStack,
+            modifier = contentModifier,
+            onBack = {
+                if (backStack.size > 1) {
+                    backStack.removeLastOrNull()
+                }
+            },
+            entryDecorators = listOf(
+                rememberSaveableStateHolderNavEntryDecorator(),
+                rememberViewModelStoreNavEntryDecorator(),
+            ),
+            entryProvider = entryProvider {
+                entry<NousRoute.CameraRoute> {
+                    val cameraViewModel: CameraViewModel = viewModel(
+                        factory = appContainer.cameraViewModelFactory(),
+                    )
+                    CameraScreen(
+                        viewModel = cameraViewModel,
+                        onPhotoReadyForReveal = { uri, isImported ->
+                            backStack.add(
+                                NousRoute.RevealRoute(
+                                    imageUri = uri,
+                                    isImported = isImported,
+                                ),
+                            )
+                        },
+                        onOpenRoll = {
+                            if (backStack.lastOrNull() !is NousRoute.RollRoute) {
+                                backStack.add(NousRoute.RollRoute)
+                            }
+                        },
+                        onOpenSettings = {
+                            if (backStack.lastOrNull() !is NousRoute.SettingsRoute) {
+                                backStack.add(NousRoute.SettingsRoute)
+                            }
+                        },
+                    )
+                }
+
+                entry<NousRoute.RevealRoute> { key ->
+                    val revealViewModel: RevealViewModel = viewModel(
+                        key = "${key.imageUri}_${key.isImported}",
+                        factory = appContainer.revealViewModelFactory(
+                            sourceUriString = key.imageUri,
+                            isImported = key.isImported,
+                        ),
+                    )
+                    RevealScreen(
+                        viewModel = revealViewModel,
+                        onBack = {
+                            if (backStack.size > 1) {
+                                backStack.removeLastOrNull()
+                            }
+                        },
+                        onOpenRoll = {
+                            if (backStack.lastOrNull() !is NousRoute.RollRoute) {
+                                backStack.add(NousRoute.RollRoute)
+                            }
+                        },
+                        onOpenModelSettings = {
+                            if (backStack.lastOrNull() !is NousRoute.SettingsRoute) {
+                                backStack.add(NousRoute.SettingsRoute)
+                            }
+                        },
+                    )
+                }
+
+                entry<NousRoute.RollRoute> {
+                    val rollViewModel: RollViewModel = viewModel(
+                        factory = appContainer.rollViewModelFactory(),
+                    )
+                    RollScreen(
+                        viewModel = rollViewModel,
+                        onBack = {
+                            if (backStack.size > 1) {
+                                backStack.removeLastOrNull()
+                            }
+                        },
+                        onOpenCamera = {
+                            backStack.clear()
+                            backStack.add(NousRoute.CameraRoute)
+                        },
+                        onImportFromGallery = { uri ->
+                            backStack.add(
+                                NousRoute.RevealRoute(
+                                    imageUri = uri,
+                                    isImported = true,
+                                ),
+                            )
+                        },
+                        onOpenPhotoInReveal = { uri ->
+                            backStack.add(
+                                NousRoute.RevealRoute(
+                                    imageUri = uri,
+                                    isImported = false,
+                                ),
+                            )
+                        },
+                    )
+                }
+
+                entry<NousRoute.SettingsRoute> {
+                    val settingsViewModel: SettingsViewModel = viewModel(
+                        factory = appContainer.settingsViewModelFactory(),
+                    )
+                    SettingsScreen(
+                        viewModel = settingsViewModel,
+                        onBack = {
+                            if (backStack.size > 1) {
+                                backStack.removeLastOrNull()
+                            }
+                        },
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun NousNavigationRail(
+    currentRoute: NousRoute?,
+    onSelectRoute: (NousRoute) -> Unit,
+) {
+    val spacing = MaterialTheme.spacing
+    val itemColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    NavigationRail(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        windowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Vertical + WindowInsetsSides.Start,
+        ),
+        header = {
+            NousWordmark(
+                modifier = Modifier.padding(vertical = spacing.s3),
+            )
+        },
+    ) {
+        railDestinations.forEach { destination ->
+            val selected = currentRoute == destination.route
+            NavigationRailItem(
+                selected = selected,
+                onClick = { onSelectRoute(destination.route) },
+                icon = {
+                    Icon(
+                        imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
+                        contentDescription = null,
+                    )
+                },
+                label = {
+                    Text(
+                        text = destination.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                alwaysShowLabel = true,
+                colors = itemColors,
+                modifier = Modifier.sizeIn(
+                    minWidth = OpticalDimensions.touchTargetMin,
+                    minHeight = OpticalDimensions.touchTargetMin,
+                ),
+            )
+        }
+    }
+}
+
+private fun navigateFromRail(
+    backStack: SnapshotStateList<NousRoute>,
+    target: NousRoute,
+) {
+    if (backStack.lastOrNull() == target) return
+    backStack.clear()
+    backStack.add(NousRoute.CameraRoute)
+    if (target != NousRoute.CameraRoute) {
+        backStack.add(target)
+    }
 }

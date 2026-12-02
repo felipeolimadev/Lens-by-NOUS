@@ -26,7 +26,14 @@ class MlKitFaceAnalyzer(
     accurateMode: Boolean = true,
 ) : AutoCloseable {
 
+    @Volatile
+    private var detectorInitialized = false
+
+    @Volatile
+    private var fastDetectorInitialized = false
+
     private val detector: FaceDetector? by lazy {
+        detectorInitialized = true
         runCatching {
             val mode = if (accurateMode) {
                 FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE
@@ -38,6 +45,19 @@ class MlKitFaceAnalyzer(
                 .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
                 .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
                 .setMinFaceSize(0.08f)
+                .build()
+            FaceDetection.getClient(options)
+        }.getOrNull()
+    }
+
+    private val fastDetector: FaceDetector? by lazy {
+        fastDetectorInitialized = true
+        runCatching {
+            val options = FaceDetectorOptions.Builder()
+                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
+                .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
+                .setMinFaceSize(0.10f)
                 .build()
             FaceDetection.getClient(options)
         }.getOrNull()
@@ -91,8 +111,72 @@ class MlKitFaceAnalyzer(
         )
     }
 
+    suspend fun detectLiveFaceBoxes(
+        nv21Bytes: ByteArray,
+        width: Int,
+        height: Int,
+        rotationDegrees: Int,
+        isFrontCamera: Boolean,
+    ): List<NormalizedRect> {
+        if (width <= 0 || height <= 0 || nv21Bytes.isEmpty()) {
+            return emptyList()
+        }
+        val activeDetector = fastDetector ?: return emptyList()
+
+        val detectedFaces = runCatching {
+            val inputImage = InputImage.fromByteArray(
+                nv21Bytes,
+                width,
+                height,
+                rotationDegrees,
+                InputImage.IMAGE_FORMAT_NV21,
+            )
+            awaitFaces(activeDetector, inputImage)
+        }.getOrDefault(emptyList())
+
+        if (detectedFaces.isEmpty()) {
+            return emptyList()
+        }
+
+        val normalizedRot = ((rotationDegrees % 360) + 360) % 360
+        val uprightW = if (normalizedRot == 90 || normalizedRot == 270) height else width
+        val uprightH = if (normalizedRot == 90 || normalizedRot == 270) width else height
+        if (uprightW <= 0 || uprightH <= 0) {
+            return emptyList()
+        }
+
+        return detectedFaces.mapNotNull { face ->
+            val box = face.boundingBox
+            val normLeft = (box.left.toFloat() / uprightW.toFloat()).coerceIn(0f, 1f)
+            val normTop = (box.top.toFloat() / uprightH.toFloat()).coerceIn(0f, 1f)
+            val normRight = (box.right.toFloat() / uprightW.toFloat()).coerceIn(0f, 1f)
+            val normBottom = (box.bottom.toFloat() / uprightH.toFloat()).coerceIn(0f, 1f)
+            if (normRight <= normLeft || normBottom <= normTop) {
+                return@mapNotNull null
+            }
+
+            val left = if (isFrontCamera) (1f - normRight).coerceIn(0f, 1f) else normLeft
+            val right = if (isFrontCamera) (1f - normLeft).coerceIn(0f, 1f) else normRight
+            if (right <= left) {
+                return@mapNotNull null
+            }
+
+            NormalizedRect(
+                left = left,
+                top = normTop,
+                right = right,
+                bottom = normBottom,
+            )
+        }
+    }
+
     override fun close() {
-        runCatching { detector?.close() }
+        if (detectorInitialized) {
+            runCatching { detector?.close() }
+        }
+        if (fastDetectorInitialized) {
+            runCatching { fastDetector?.close() }
+        }
     }
 
     private suspend fun awaitFaces(

@@ -16,6 +16,15 @@ interface ImageAnalyzer {
         height: Int,
         rotationDegrees: Int,
     ): LiveSceneHint
+
+    suspend fun analyzeLiveFrameWithFaces(
+        nv21Bytes: ByteArray,
+        lumaBytes: ByteArray,
+        width: Int,
+        height: Int,
+        rotationDegrees: Int,
+        isFrontCamera: Boolean,
+    ): LiveSceneHint = analyzeLiveFrame(lumaBytes, width, height, rotationDegrees)
 }
 
 data class RouterOutput(

@@ -5,23 +5,43 @@ import androidx.lifecycle.viewModelScope
 import com.nous.camera.core.model.AppPreferences
 import com.nous.camera.core.model.HardwareTelemetry
 import com.nous.camera.core.model.IntensityPreset
+import com.nous.camera.core.model.ModelInstallState
+import com.nous.camera.core.model.NeuralModelId
+import com.nous.camera.core.model.NeuralModelItemState
+import com.nous.camera.core.model.NousModelCatalog
 import com.nous.camera.core.model.SavePolicy
 import com.nous.camera.core.model.ThemeMode
+import com.nous.camera.core.model.repository.ModelDownloadRepository
 import com.nous.camera.core.model.repository.PreferencesRepository
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * ViewModel de preferencias e telemetria honesta de hardware local.
+ * ViewModel de preferências e telemetria honesta de hardware local.
  */
 class SettingsViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val deviceModel: String,
+    private val modelDownloadRepository: ModelDownloadRepository? = null,
 ) : ViewModel() {
+
+    val modelsState: StateFlow<List<NeuralModelItemState>> =
+        modelDownloadRepository?.modelsState
+            ?: MutableStateFlow(
+                NousModelCatalog.entries.map { spec ->
+                    NeuralModelItemState(spec, ModelInstallState.NotInstalled)
+                },
+            ).asStateFlow()
+
+    init {
+        modelDownloadRepository?.refreshDiskState()
+    }
 
     private val defaultPreferences = AppPreferences(
         hardwareTelemetry = HardwareTelemetry(
@@ -53,7 +73,7 @@ class SettingsViewModel(
         .catch { error ->
             emit(
                 SettingsUiState.Error(
-                    error.localizedMessage ?: "Nao foi possivel ler as preferencias locais.",
+                    error.localizedMessage ?: "Não foi possível ler as preferências locais.",
                 ),
             )
         }
@@ -84,6 +104,24 @@ class SettingsViewModel(
     fun onShowFramingGridChange(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.setShowFramingGrid(enabled)
+        }
+    }
+
+    fun onDownloadModel(id: NeuralModelId) {
+        viewModelScope.launch {
+            modelDownloadRepository?.downloadModel(id)
+        }
+    }
+
+    fun onDownloadEssentialPack() {
+        viewModelScope.launch {
+            modelDownloadRepository?.downloadEssentialPack()
+        }
+    }
+
+    fun onDeleteModel(id: NeuralModelId) {
+        viewModelScope.launch {
+            modelDownloadRepository?.deleteModel(id)
         }
     }
 }

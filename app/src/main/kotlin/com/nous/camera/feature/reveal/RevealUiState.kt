@@ -6,7 +6,7 @@ import com.nous.camera.core.model.EnhancementResult
 import com.nous.camera.core.model.pipeline.ProcessingStage
 
 /**
- * Evento unico de feedback exibido em Snackbar nao bloqueante apos salvamento ou falha.
+ * Evento único de feedback exibido em Snackbar não bloqueante após salvamento ou falha.
  */
 data class RevealSnackbarEvent(
     val message: String,
@@ -15,7 +15,7 @@ data class RevealSnackbarEvent(
 )
 
 /**
- * Estado selado da Sala de Revelacao (RevealScreen).
+ * Estado selado da Sala de Revelação (RevealScreen).
  */
 sealed interface RevealUiState {
     data class Processing(
