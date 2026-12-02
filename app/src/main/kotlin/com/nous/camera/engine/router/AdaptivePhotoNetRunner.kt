@@ -50,7 +50,7 @@ class AdaptivePhotoNetRunner(
                 ).use { imageTensor ->
                     OnnxTensor.createTensor(
                         environment,
-                        LongBuffer.wrap(longArrayOf(if (portrait) PORTRAIT_STYLE_ID else NATURAL_STYLE_ID)),
+                        LongBuffer.wrap(longArrayOf((if (portrait) PORTRAIT_STYLE_ID else NATURAL_STYLE_ID).toLong())),
                         longArrayOf(1),
                     ).use { styleTensor ->
                         activeSession.run(mapOf("image" to imageTensor, "style_id" to styleTensor)).use { result ->
@@ -104,13 +104,7 @@ class AdaptivePhotoNetRunner(
 
     private fun Any.toFloatArray(): FloatArray = when (this) {
         is FloatArray -> this
-        is Array<*> -> firstOrNull().let { first ->
-            when (first) {
-                is FloatArray -> first
-                is Array<*> -> first.flatMap { row -> (row as? FloatArray)?.asIterable().orEmpty() }.toFloatArray()
-                else -> FloatArray(0)
-            }
-        }
+        is Array<*> -> firstOrNull() as? FloatArray ?: FloatArray(0)
         else -> FloatArray(0)
     }
 
