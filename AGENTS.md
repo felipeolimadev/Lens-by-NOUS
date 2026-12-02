@@ -1,0 +1,107 @@
+# AGENTS.md: Guia Mestre para Agentes no NOUS-Camera
+
+Este repositório contém o **NOUS-Camera**, um aplicativo Android nativo de câmera e revelação fotográfica computacional **100% offline**, construído em Kotlin e Jetpack Compose.
+
+Antes de escrever código, criar layouts ou alterar modelos de imagem, leia este documento integralmente e consulte os arquivos de referência do repositório:
+- **[DESIGN.md](./DESIGN.md):** Direção estética, tokens semânticos, tipografia, paleta dupla, ergonomia de polegar e matriz dos 7 estados de UI.
+- **[PLAN.md](./PLAN.md):** Arquitetura do pipeline em 4 estágios, estratégia de resolução nativa em 8 GB de RAM e roadmap em 6 fases.
+
+---
+
+## 1. Missão e Regras de Ouro do Produto
+
+1. **Aprimoramento Fiel, Não Alucinação:** O objetivo do NOUS-Camera é revelar uma fotografia comum com qualidade óptica e tonal profissional preservando identidade facial, poros reais, textura da lente e composição original. Nunca substitua detalhes reais por reconstrução generativa agressiva no fluxo principal.
+2. **Orquestração Guiada por Diagnóstico:** Nunca aplique todos os filtros ou modelos neurais em sequência fixa. Toda imagem passa obrigatoriamente por:
+   - `1. ImageAnalyzer` (Níveis A matemático, B facial/máscara e C condicional de contraluz/noite)
+   - `2. DecisionEngine` (seleciona apenas etapas comprovadamente necessárias e registra o que foi dispensado)
+   - `3. ModelRouter` (executa inferência leve + curvas tonais e cor na resolução nativa)
+   - `4. QualityGate` (verifica clipping, matiz de pele e SSIM; reduz intensidade ou reverte etapas que degradem a foto)
+3. **Respeito a Fotos Já Boas e Cenas Noturnas:** Se o diagnóstico apontar exposição, cor e contraste equilibrados, ou uma cena noturna/low-key intencional, o motor não deve lavar as sombras nem forçar edições desnecessárias.
+4. **Execução 100% Offline e Segura em Memória (Alvo: Poco X8 Pro, 8 GB RAM):**
+   - Nenhuma foto, rosto ou telemetria é enviado para servidores externos.
+   - **Proibido** passar bitmaps de 12 MP a 48 MP diretamente dentro de redes neurais densas. Execute modelos leves (`Zero-DCE++`, `SCI`) em proxy subamostrado (`384p` a `512p`) para obter mapas suaves de curvas/iluminação e aplique a transformação matemática na resolução nativa (`<= 16 MP` no buffer de trabalho).
+   - Modelos pesados (`IC-Light` ~4-5 GB, `Retinexformer` full-res) pertencem exclusivamente à Fase v2 como módulos opcionais desacoplados.
+
+---
+
+## 2. Diretrizes Obrigatórias de UI, UX e Anti-Slop
+
+Para qualquer trabalho de interface, leia **[DESIGN.md](./DESIGN.md)** para a direção criativa (*Optical Rangefinder & Baryta Darkroom*, `Dial: ENERGY 2 / RHYTHM 2 / MOTION 2`) e aplique o filtro **`antislop`** em modo **`during`** (prevenção ativa desde o código inicial + checagem do Delivery Gate antes de entregar).
+
+### Regras Visuais e de Código Compose (`mobile-uiux-pro-max` + `antislop` + `edge-to-edge`)
+- **Zero Valores Literais ("Magic Values"):** Proibido usar `Color(0xFF...)`, paddings `.dp` avulsos ou `RoundedCornerShape(...)` soltos dentro das telas. Consuma sempre `MaterialTheme.colorScheme` (via `MaterialExpressiveTheme`), `MaterialTheme.typography`, `MaterialTheme.shapes` e `MaterialTheme.spacing` (`LocalSpacing`).
+- **Dois Temas Reais e Funcionais (R-21, R-34):** Todo componente de galeria, folha de diagnóstico e configurações deve funcionar perfeitamente tanto em **Optical Matte Carbon (Escuro)** quanto em **Warm Baryta Paper (Claro)**, com contraste mínimo WCAG 2.2 AA (`>= 4.5:1` para texto normal, `>= 3.0:1` para texto grande e elementos gráficos).
+- **Edge-to-Edge Sem Padding Duplicado:** Chame `enableEdgeToEdge()` antes de `setContent` na `Activity`. Propague `innerPadding` do `Scaffold` + `consumeWindowInsets(innerPadding)` nas listas e use `WindowInsets.safeDrawing` nos controles sobrepostos do visor da câmera (`CAM-008`).
+- **Ergonomia da Zona do Polegar e Alvos de Toque (`CAM-001`, `CAM-004`):**
+  - Todo elemento interativo deve ter área mínima de toque de **`48dp x 48dp`** com espaçamento mínimo de **`8dp`** entre vizinhos.
+  - O botão do obturador deve ter pelo menos **`72dp`**, posicionado no centro inferior, com feedback tátil imediato e bloqueio contra duplo disparo durante o salvamento (`CAM-007`).
+- **Acessibilidade Completa (`WCAG 2.2 AA` + TalkBack):**
+  - Controles compostos (ícone + rótulo/valor) devem usar `Modifier.semantics { mergeDescendants = true }`.
+  - O comparador Antes/Depois na `RevealScreen` nunca pode depender exclusivamente do gesto de arrastar a cortina; mantenha sempre o seletor acessível por toque/teclado (`Original | Dividir | Revelada`) e o toque longo para espiar a original.
+  - Respeite a escala de redução de movimento do sistema Android, removendo animações não essenciais quando desativadas.
+- **Cobertura Obrigatória dos 7 Estados (`UiState` selado):** Toda tela deve implementar explicitamente `Ideal`, `Empty` (primeiro uso, filtro vazio, limpo), `Loading/Processing`, `Error` (com botão de nova tentativa), `Offline` (operação local plena), `Success` (`Snackbar` não bloqueante) e `Permission-Denied` (cartão contextual antes do prompt do SO + cartão com link para Configurações do Android e botão `Importar da galeria` caso negada).
+- **Proibições Absolutas de Copy e Estética (`antislop` Hard Gates):**
+  - **Proibido** usar o caractere travessão (`—`) em qualquer texto de UI, comentário visível ou documentação gerada (R-02). Use vírgula, ponto, dois-pontos ou parênteses.
+  - **Proibido** usar jargões vazios de IA ("AI Powered", "Mágico", "Revolucionário", "Incrível", "Next-Gen", "Seamless") (R-16), gradientes azul-roxo/neon sem função (R-01) ou ícones de brilho/estrelinha/varinha/robô (R-04).
+  - **Proibido** inventar números de performance, latência ou estatísticas não medidas (R-17, R-36, R-40), ou criar logotipo definitivo sem aprovação; use o wordmark tipográfico `[NOUS]` até definição oficial (R-23).
+  - Tipografia monoespaçada (`JetBrains Mono` com `tnum`) é exclusiva para números tabulares e telemetria óptica (EV, ISO, `%`, `ms`); nunca use em títulos de seção.
+
+---
+
+## 3. Regras de Engenharia: CameraX, OpenCV e Inferência Local
+
+### CameraX (`camerax` skill)
+- **APIs Imutáveis:** Sempre reatribua ou encadeie builders fluentes do CameraX/Media3.
+- **Configuração de Casos de Uso:**
+  - `Preview`: vinculado ao `CameraXViewfinder` / `PreviewView` sem distorcer a proporção real do sensor.
+  - `ImageCapture`: configurado para `CAPTURE_MODE_MAXIMIZE_QUALITY` na captura fotográfica real.
+  - `ImageAnalysis`: `STRATEGY_KEEP_ONLY_LATEST` em baixa resolução (`640x480`) com throttle (~4 fps) apenas para alimentar o indicador discreto de cena no visor, fechando sempre o `ImageProxy` no bloco `finally`/`use`.
+- **Metadados EXIF:** Leia a orientação via `ExifInterface` antes do processamento e copie os metadados originais (data, modelo, distância focal, ISO, exposição) para o JPEG salvo no `MediaStore` (`Pictures/NOUS`).
+
+### Inferência On-Device (`litert-runtime` skill & ONNX Runtime)
+- **LiteRT Moderno (`com.google.ai.edge.litert:litert:2.3.0` + `litert-gpu:2.3.0`):**
+  - **Proibido** usar a API legada depreciada `org.tensorflow.lite.Interpreter`. Use `CompiledModel`.
+  - **Confinamento de Thread Única:** A criação do `CompiledModel`, alocação de buffers, inferência e `close()` devem rodar estritamente no mesmo `CoroutineDispatcher` de thread única (`Dispatchers.Default.limitedParallelism(1)` ou `Executors.newSingleThreadExecutor().asCoroutineDispatcher()`), nunca na Main Thread.
+  - **Ciclo de Vida de Buffers e Warm-up:** Aloque `createInputBuffers()` e `createOutputBuffers()` uma única vez, reutilize entre capturas, execute 1 inferência de warm-up no `init` dentro de `try/catch` liberando recursos se falhar, e feche todos os `TensorBuffer` antes de fechar o `CompiledModel`.
+  - **Medição Real em GPU:** `model.run()` enfileira trabalho assíncrono na GPU; meça a latência englobando `model.run()` + leitura do buffer de saída (`outputs[0].readFloat()`) juntos.
+  - **Hardware MediaTek / Fallback:** Configure `CompiledModel.Options(Accelerator.GPU, Accelerator.CPU)` ou XNNPACK no ONNX Runtime. Nunca presuma que operadores customizados rodarão em `NNAPI` sem validação e fallback automático para CPU.
+
+### Processamento de Imagem e Qualidade (`OpenCV` + `QualityGate`)
+- **Espaço de Cor Seguro:** Operações de contraste local (`CLAHE`) devem atuar exclusivamente no canal `L*` do espaço CIE LAB com `clipLimit` conservador (`1.2` a `2.0`), preservando a crominância natural.
+- **Proteção de Retratos:** Sempre que `ImageDiagnosis` contiver rostos detectados, aplique `Skin Hue Lock` no `QualityGate` para impedir desvios esverdeados, magentas ou dessaturação acinzentada na pele.
+- **Blend Instantâneo na UI:** Mantenha em memória na `RevealScreen` apenas o par `Original` e `Revelada (100%)` (com redimensionamento de preview alinhado à densidade da tela e exportação assíncrona em resolução cheia ao salvar), garantindo 60fps constantes ao arrastar o dial Vernier (`0%..100%`).
+
+---
+
+## 4. Testes, Validação Visual de Previews e Builds Android
+
+### Testes Automatizados
+- **Motor de Decisão (`engine/decision`):** Deve ser Kotlin puro na JVM com cobertura extensiva de testes unitários (`JUnit4` com `@RunWith(JUnit4::class)` explícito + asserções `Google Truth` `assertThat(...)`).
+- **Fakes em vez de Mocks:** Evite `Mockito` para interfaces complexas como `ImageProxy`, `CameraAnalyzer` ou `ModelRunner`. Implemente `FakeImageAnalyzer` e `FakeEnhancementRunner` determinísticos.
+
+### Validação Visual Obrigatória (`compose-preview-mcp` / `android preview`)
+Sempre que criar ou alterar qualquer `@Composable`:
+1. Crie `@Preview` cobrindo **ambos os temas** (Escuro Óptico e Papel Baryta Claro) e os **estados relevantes** (Ideal, Vazio, Processando, Permissão Negada, Erro).
+2. Renderize e inspecione visualmente usando o MCP **`compose-preview-mcp`** (`find_previews_for_file` + `render_preview` com `observe="png"` e árvore semântica) ou via terminal com a CLI **`android preview`** (`$env:ANDROID_HOME="C:\Users\Felipe CPD\AppData\Local\Android\Sdk"`).
+3. Corrija cortes de texto, falta de contraste, sobreposição de insets ou alvos `<48dp` antes de dar a tarefa por concluída. Nunca fabrique ou simule previews Android usando HTML/SVG para fingir que renderizou Compose.
+
+### Fluxo Oficial de Build de APK (`android-vm`)
+- Builds Gradle completos de APK não devem sobrecarregar a máquina local Windows; utilize a VM builder remota persistente **`android-vm`** (`vm-93c53f600404472aafb0f697fa844340`), equipada com JDK 17 e Android SDK (`compileSdk = 37`) em `/opt/android-sdk`:
+  1. Sincronize o código até o commit exato no clone remoto (`~/workspaces/NOUS-Camera`), execute `source ~/.bashrc` e confira `git rev-parse HEAD`.
+  2. Rode `bash ./gradlew --no-daemon assembleDebug` reutilizando o cache Gradle da VM.
+  3. Baixe `app/build/outputs/apk/debug/app-debug.apk` com `npx freestyle@latest vm fs read` e valide o hash SHA-256 remoto vs local.
+  4. Verifique `adb devices` localmente; se o Poco X8 Pro (ou outro aparelho compatível) estiver conectado, instale com `adb install -r .\app-debug.apk`. Nunca desinstale o aplicativo existente sem autorização explícita do usuário para não apagar fotos/dados locais.
+
+---
+
+## 5. Estrutura de Pacotes de Referência
+
+- `com.nous.camera.core.designsystem`: Tema, paletas, tipografia, espaçamento e componentes ópticos reutilizáveis.
+- `com.nous.camera.core.model`: Contratos imutáveis (`ImageDiagnosis`, `EnhancementPlan`, `QualityReport`, `PhotoEntry`).
+- `com.nous.camera.core.database` & `datastore`: Persistência local Room e preferências DataStore.
+- `com.nous.camera.engine.analyzer`: Diagnóstico em 3 níveis (OpenCV/Math + ML Kit Face/Segmentation + Heurísticas de Retrato/Noite).
+- `com.nous.camera.engine.decision`: Motor determinístico de regras e calibração contínua.
+- `com.nous.camera.engine.router`: Executores `LiteRT`/`ONNX` (`Zero-DCE++`, `SCI`), upsampling de curvas em resolução nativa e filtros `OpenCV` LAB.
+- `com.nous.camera.engine.quality`: `QualityGate` anti-degradação (Highlight Guard, Skin Hue Lock, SSIM).
+- `com.nous.camera.feature.{camera,reveal,roll,settings}`: Telas Compose, `ViewModel`s com DI via `AppContainer` e estados selados `UiState`.
+- `com.nous.camera.navigation`: Grafo tipado `Jetpack Navigation 3` e suporte adaptativo `WindowSizeClass`.

@@ -1,0 +1,155 @@
+package com.nous.camera.di
+
+import android.content.Context
+import android.os.Build
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.nous.camera.core.database.NousDatabase
+import com.nous.camera.core.database.RoomPhotoRepository
+import com.nous.camera.core.datastore.DataStorePreferencesRepository
+import com.nous.camera.core.media.ExifBitmapLoader
+import com.nous.camera.core.media.MediaStorePhotoSaver
+import com.nous.camera.core.model.pipeline.EnhancementRouter
+import com.nous.camera.core.model.pipeline.ImageAnalyzer
+import com.nous.camera.core.model.pipeline.PhotoEnhancementOrchestrator
+import com.nous.camera.core.model.pipeline.QualityValidator
+import com.nous.camera.core.model.repository.MediaLoader
+import com.nous.camera.core.model.repository.MediaSaver
+import com.nous.camera.core.model.repository.PhotoRepository
+import com.nous.camera.core.model.repository.PreferencesRepository
+import com.nous.camera.engine.DefaultPhotoEnhancementOrchestrator
+import com.nous.camera.engine.analyzer.DefaultImageAnalyzer
+import com.nous.camera.engine.analyzer.MlKitFaceAnalyzer
+import com.nous.camera.engine.decision.DecisionEngine
+import com.nous.camera.engine.quality.DefaultQualityValidator
+import com.nous.camera.engine.router.DefaultEnhancementRouter
+import com.nous.camera.engine.router.LiteRtZeroDceRunner
+import com.nous.camera.feature.camera.CameraViewModel
+import com.nous.camera.feature.reveal.RevealViewModel
+import com.nous.camera.feature.roll.RollViewModel
+import com.nous.camera.feature.settings.SettingsViewModel
+
+/**
+ * Container manual de dependencias offline do NOUS-Camera.
+ */
+class AppContainer(context: Context) {
+
+    private val appContext: Context = context.applicationContext
+
+    val database: NousDatabase by lazy {
+        NousDatabase.create(appContext)
+    }
+
+    val photoRepository: PhotoRepository by lazy {
+        RoomPhotoRepository(database.photoRecordDao())
+    }
+
+    val preferencesRepository: PreferencesRepository by lazy {
+        DataStorePreferencesRepository(appContext)
+    }
+
+    val mediaLoader: MediaLoader by lazy {
+        ExifBitmapLoader(appContext)
+    }
+
+    val mediaStorePhotoSaver: MediaStorePhotoSaver by lazy {
+        MediaStorePhotoSaver(appContext)
+    }
+
+    val mediaSaver: MediaSaver
+        get() = mediaStorePhotoSaver
+
+    val faceAnalyzer: MlKitFaceAnalyzer by lazy {
+        MlKitFaceAnalyzer()
+    }
+
+    val imageAnalyzer: ImageAnalyzer by lazy {
+        DefaultImageAnalyzer(faceAnalyzer)
+    }
+
+    val decisionEngine: DecisionEngine by lazy {
+        DecisionEngine()
+    }
+
+    val zeroDceRunner: LiteRtZeroDceRunner by lazy {
+        LiteRtZeroDceRunner(appContext)
+    }
+
+    val enhancementRouter: EnhancementRouter by lazy {
+        DefaultEnhancementRouter(zeroDceRunner)
+    }
+
+    val qualityValidator: QualityValidator by lazy {
+        DefaultQualityValidator()
+    }
+
+    val orchestrator: PhotoEnhancementOrchestrator by lazy {
+        DefaultPhotoEnhancementOrchestrator(
+            imageAnalyzer = imageAnalyzer,
+            decisionEngine = decisionEngine,
+            enhancementRouter = enhancementRouter,
+            qualityValidator = qualityValidator,
+        )
+    }
+
+    val deviceModel: String by lazy {
+        resolveRealDeviceModel()
+    }
+
+    fun cameraViewModelFactory(): ViewModelProvider.Factory = singleFactory {
+        CameraViewModel(
+            imageAnalyzer = imageAnalyzer,
+            photoRepository = photoRepository,
+            preferencesRepository = preferencesRepository,
+            createTempCaptureFile = mediaStorePhotoSaver::createTempCaptureFile,
+        )
+    }
+
+    fun revealViewModelFactory(
+        sourceUriString: String,
+        isImported: Boolean,
+    ): ViewModelProvider.Factory = singleFactory {
+        RevealViewModel(
+            sourceUriString = sourceUriString,
+            isImported = isImported,
+            mediaLoader = mediaLoader,
+            mediaSaver = mediaSaver,
+            orchestrator = orchestrator,
+            photoRepository = photoRepository,
+            preferencesRepository = preferencesRepository,
+        )
+    }
+
+    fun rollViewModelFactory(): ViewModelProvider.Factory = singleFactory {
+        RollViewModel(
+            photoRepository = photoRepository,
+        )
+    }
+
+    fun settingsViewModelFactory(): ViewModelProvider.Factory = singleFactory {
+        SettingsViewModel(
+            preferencesRepository = preferencesRepository,
+            deviceModel = deviceModel,
+        )
+    }
+
+    private inline fun <reified T : ViewModel> singleFactory(
+        crossinline creator: () -> T,
+    ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <VM : ViewModel> create(modelClass: Class<VM>): VM {
+            return creator() as VM
+        }
+    }
+
+    private fun resolveRealDeviceModel(): String {
+        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
+        val model = Build.MODEL.orEmpty().trim()
+        return when {
+            model.isBlank() -> manufacturer
+            manufacturer.isBlank() -> model
+            model.startsWith(manufacturer, ignoreCase = true) -> model
+            else -> "$manufacturer $model"
+        }
+    }
+}

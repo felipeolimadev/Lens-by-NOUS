@@ -1,0 +1,52 @@
+package com.nous.camera.core.model.repository
+
+import android.graphics.Bitmap
+import android.net.Uri
+import com.nous.camera.core.model.AppPreferences
+import com.nous.camera.core.model.IntensityPreset
+import com.nous.camera.core.model.PhotoRecord
+import com.nous.camera.core.model.RollFilter
+import com.nous.camera.core.model.SavePolicy
+import com.nous.camera.core.model.ThemeMode
+import kotlinx.coroutines.flow.Flow
+
+interface PhotoRepository {
+    fun observePhotos(filter: RollFilter): Flow<List<PhotoRecord>>
+    fun observeLatestPhoto(): Flow<PhotoRecord?>
+    suspend fun getById(id: Long): PhotoRecord?
+    suspend fun insert(record: PhotoRecord): Long
+    suspend fun deleteById(id: Long)
+    suspend fun clearAll()
+}
+
+interface PreferencesRepository {
+    val preferences: Flow<AppPreferences>
+    suspend fun setThemeMode(mode: ThemeMode)
+    suspend fun setSavePolicy(policy: SavePolicy)
+    suspend fun setDefaultIntensity(preset: IntensityPreset)
+    suspend fun setShowFramingGrid(enabled: Boolean)
+    suspend fun recordHardwareRun(deviceModel: String, accelerator: String, processingMs: Long)
+}
+
+data class LoadedPhotoBuffers(
+    val nativeBitmap: Bitmap,
+    val previewBitmap: Bitmap,
+)
+
+data class SavedPhotoUris(
+    val enhancedUri: String,
+    val originalUri: String?,
+)
+
+interface MediaLoader {
+    suspend fun loadPhoto(sourceUri: Uri, maxNativeMegapixels: Int = 16, maxPreviewSidePx: Int = 1440): LoadedPhotoBuffers
+}
+
+interface MediaSaver {
+    suspend fun saveToGallery(
+        sourceUri: Uri,
+        nativeOriginal: Bitmap,
+        nativeFinal: Bitmap,
+        savePolicy: SavePolicy,
+    ): SavedPhotoUris
+}
