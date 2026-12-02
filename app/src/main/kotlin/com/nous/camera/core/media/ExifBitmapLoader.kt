@@ -35,9 +35,11 @@ class ExifBitmapLoader(
         val boundsOptions = BitmapFactory.Options().apply {
             inJustDecodeBounds = true
         }
-        resolver.openInputStream(sourceUri)?.use { stream ->
+        val boundsStream = resolver.openInputStream(sourceUri)
+            ?: throw IOException("Nao foi possivel abrir a imagem selecionada.")
+        boundsStream.use { stream ->
             BitmapFactory.decodeStream(stream, null, boundsOptions)
-        } ?: throw IOException("Nao foi possivel abrir a imagem selecionada.")
+        }
 
         val rawWidth = boundsOptions.outWidth
         val rawHeight = boundsOptions.outHeight
@@ -57,7 +59,9 @@ class ExifBitmapLoader(
             inMutable = true
         }
 
-        val decodedBitmap = resolver.openInputStream(sourceUri)?.use { stream ->
+        val decodeStream = resolver.openInputStream(sourceUri)
+            ?: throw IOException("Nao foi possivel abrir a imagem selecionada.")
+        val decodedBitmap = decodeStream.use { stream ->
             BitmapFactory.decodeStream(stream, null, decodeOptions)
         } ?: throw IOException("Nao foi possivel decodificar os pixels da imagem.")
 

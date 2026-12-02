@@ -45,6 +45,9 @@ android {
 
     buildTypes {
         getByName("debug") {
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
             if (ciSigningEnabled) {
                 signingConfig = signingConfigs.getByName("ciDebug")
             }
