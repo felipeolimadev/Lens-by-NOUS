@@ -21,7 +21,9 @@ data class NeuralModelSpec(
     val sizeBytes: Long,
     val roleSummary: String,
     val isEssential: Boolean,
-)
+) {
+    val fileName: String get() = id.fileName
+}
 
 /**
  * Catálogo fechado de modelos LiteRT compatíveis com GPU/CPU no dispositivo.
