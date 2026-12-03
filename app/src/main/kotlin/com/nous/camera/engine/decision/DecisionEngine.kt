@@ -349,6 +349,12 @@ class DecisionEngine(
             skipped += SkippedOperation(OperationType.OPTICAL_MICRO_SHARPEN, reason)
         }
 
+        // 9. ADAPTIVE_PHOTO_RETOUCH (nao aplicada no fluxo tradicional por etapa)
+        skipped += SkippedOperation(
+            OperationType.ADAPTIVE_PHOTO_RETOUCH,
+            "Revelacao adaptativa nao aplicada: esta cena segue o pipeline de regras deterministico por etapa.",
+        )
+
         return EnhancementPlan(
             sceneProfile = diagnosis.sceneProfile,
             summaryLabel = buildSummaryLabel(diagnosis.sceneProfile, operations),
@@ -470,6 +476,12 @@ class DecisionEngine(
         skipped += SkippedOperation(
             OperationType.OPTICAL_MICRO_SHARPEN,
             "Micro-nitidez dispensada em cena noturna low-key para preservar naturalidade.",
+        )
+
+        // 9. ADAPTIVE_PHOTO_RETOUCH (nao aplicada no fluxo noturno intencional)
+        skipped += SkippedOperation(
+            OperationType.ADAPTIVE_PHOTO_RETOUCH,
+            "Revelacao adaptativa nao aplicada: cena noturna intencional preservada pelo pipeline de regras deterministico.",
         )
 
         val summary = if (operations.isEmpty()) {

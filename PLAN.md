@@ -155,3 +155,32 @@ NOUS-Camera/
 | Tons de pele artificiais ou acinzentados após correção de contraste | Perda de naturalidade em retratos | Aplicar `CLAHE` apenas na luminância `L*` (nunca em RGB direto) e travar desvios cromáticos na máscara facial (`Skin Hue Lock` no `QualityGate`). |
 | Foto noturna intencional ficar lavada e ruidosa | Degradação estética grave | Detectar assinatura `LowKeyNightScene` no Nível C (alto contraste puntual + fundo negro limpo) e reduzir drasticamente ou cancelar o ganho global de sombra. |
 | Rotação incorreta ou perda de EXIF ao salvar JPEG processado | Fotos deitadas na galeria ou sem data/câmera | Normalizar rotação na entrada lendo `ExifInterface` e copiar todas as tags EXIF originais para o arquivo final salvo no `MediaStore`, resetando `TAG_ORIENTATION = ORIENTATION_NORMAL`. |
+
+## 7. Spike de Edição Generativa Local (DreamLite Mobile / BlazeEdit)
+
+Esta trilha é experimental e não substitui o pipeline fiel do MVP. Os pesos devem ser baixados sob demanda pelo app, nunca incluídos no APK, e nenhuma imagem ou instrução do usuário pode ser enviada a serviços remotos.
+
+### Situação da pesquisa
+- **DreamLite Mobile:** checkpoint `carlofkl/DreamLite-mobile`, 0,39B parâmetros, variante destilada de 4 passos e resolução anunciada de 1024x1024. A pipeline depende de Qwen3-VL, U-Net customizada e VAE; os exemplos oficiais usam Diffusers/PyTorch e os resultados móveis publicados são para iPhone, não Android/MediaTek. O model card declara CC BY-NC 4.0 e o repositório limita os pesos a uso não comercial/pesquisa. Não oferecer download até validar a licença para o uso pretendido e obter conversão/runtime Android local utilizável.
+- **BlazeEdit:** o artigo descreve 195M parâmetros, tarefas de tom e relighting e inferência reportada em Pixel 10. Nesta pesquisa não foi localizado checkpoint oficial público no Hugging Face nem licença dos pesos. Sem esses itens, não catalogar nem oferecer download.
+- **Poco X8 Pro:** nenhum resultado consultado demonstra execução destes checkpoints no Dimensity do dispositivo. Compatibilidade e consumo de memória permanecem não verificados.
+
+### Critérios para desbloquear integração
+1. Confirmar checkpoint oficial, licença aplicável aos pesos e permissão de uso/distribuição via download no app.
+2. Demonstrar conversão e inferência Android offline em runtime compatível, incluindo tamanho do pacote de pesos, integridade SHA-256 e pico de memória.
+3. Executar no Poco e medir tempo, memória, temperatura e estabilidade; comparar com o pipeline atual em conjunto licenciado diverso.
+4. Só então adicionar o modelo ao catálogo sob demanda e à interface de edição generativa. Até lá, manter o pipeline atual como única opção e não apresentar modelos incompatíveis como instaláveis.## 8. AdaptivePhotoNet, receita fotográfica local
+
+O AdaptivePhotoNet é uma rede ONNX que prevê ajustes fotográficos, não um gerador de pixels. O arquivo `Phitran21/AdaptivePhotoNet-6M-ONNX/adaptive_photo_mobile_int8_qdq.onnx` tem 6.640.886 bytes e SHA-256 `ebfd37c2e672e06782be31b80f4eec73f3a4772bcae5d435c208cb297d82a95d`. O app baixa esse arquivo sob demanda para o armazenamento privado, valida tamanho e hash, e não inclui os pesos no APK.
+
+### Fluxo implementado
+- `DefaultImageAnalyzer` cria uma prévia de análise 224x224 e chama `AdaptivePhotoNetRunner` somente se o modelo estiver instalado. A entrada `image` é RGB, NCHW, float32 em `[0,1]`; `style_id` é int64.
+- O estilo é `Portrait` (id 3) quando ML Kit detecta rosto, caso contrário `Natural` (id 0). O ONNX Runtime Android executa na CPU com uma thread. Não se afirma aceleração por GPU ou NPU.
+- A receita de 21 valores e as 10 probabilidades de cena são anexadas a `ImageDiagnosis`. O `DecisionEngine` registra `ADAPTIVE_PHOTO_RETOUCH` e evita empilhar sobre a receita as operações globais antigas de tom e cor.
+- `AdaptivePhotoRetouchProcessor` aplica exposição, temperatura/matiz, sombras, altas-luzes, contraste, curva tonal, split tone, saturação, vibrance, fade e vinheta ao buffer original em resolução nativa. O modelo não reconstrói os pixels da imagem.
+- Se o peso estiver ausente ou a inferência falhar, nenhuma receita é anexada e o pipeline determinístico existente continua ativo. Cenas LowKeyNight intencionais ignoram esta receita.
+
+### Integridade, licença e limitações
+- A licença Apache-2.0 foi confirmada no repositório de código oficial associado. O model card do Hugging Face não declara seu próprio campo de licença; antes de redistribuir ou usar comercialmente, confirme se os pesos estão cobertos pelos termos do projeto e verifique os direitos relacionados ao dataset.
+- O modelo é opcional no hub do app. O usuário pode baixá-lo em Ajustes; fotos não saem do Poco. O primeiro download exige internet.
+- A compilação Kotlin passou, mas desempenho, qualidade visual e compatibilidade no Poco X8 Pro ainda precisam de avaliação no aparelho com fotos variadas. Não afirmar qualidade profissional ou superioridade antes dessa avaliação.

@@ -1,5 +1,9 @@
 # AGENTS.md: Guia Mestre para Agentes no NOUS-Camera
 
+## Seleção obrigatória de executores
+- Para qualquer tarefa neste workspace e para qualquer uso de ferramentas, os executores permitidos são somente `gpt-6-luna` ou `gpt-5.6-luna`.
+- O agente principal atua somente como coordenador; não executa tarefas nem usa ferramentas diretamente. Deve encaminhar execução a um executor permitido.
+
 Este repositório contém o **NOUS-Camera**, um aplicativo Android nativo de câmera e revelação fotográfica computacional **100% offline**, construído em Kotlin e Jetpack Compose.
 
 Antes de escrever código, criar layouts ou alterar modelos de imagem, leia este documento integralmente e consulte os arquivos de referência do repositório:
@@ -18,7 +22,7 @@ Antes de escrever código, criar layouts ou alterar modelos de imagem, leia este
    - `4. QualityGate` (verifica clipping, matiz de pele e SSIM; reduz intensidade ou reverte etapas que degradem a foto)
 3. **Respeito a Fotos Já Boas e Cenas Noturnas:** Se o diagnóstico apontar exposição, cor e contraste equilibrados, ou uma cena noturna/low-key intencional, o motor não deve lavar as sombras nem forçar edições desnecessárias.
 4. **Execução 100% Offline e Segura em Memória (Alvo: Poco X8 Pro, 8 GB RAM):**
-   - Nenhuma foto, rosto ou telemetria é enviado para servidores externos.
+   - Images, faces, and telemetry are never sent to external servers. Optional models may be downloaded from Hugging Face over HTTPS with SHA-256 verification; network access is only for model weights, while all photo analysis and editing stay on-device. Never bundle model weights in the APK.
    - **Proibido** passar bitmaps de 12 MP a 48 MP diretamente dentro de redes neurais densas. Execute modelos leves (`Zero-DCE++`, `SCI`) em proxy subamostrado (`384p` a `512p`) para obter mapas suaves de curvas/iluminação e aplique a transformação matemática na resolução nativa (`<= 16 MP` no buffer de trabalho).
    - Modelos pesados (`IC-Light` ~4-5 GB, `Retinexformer` full-res) pertencem exclusivamente à Fase v2 como módulos opcionais desacoplados.
 
@@ -99,9 +103,81 @@ Sempre que criar ou alterar qualquer `@Composable`:
 - `com.nous.camera.core.designsystem`: Tema, paletas, tipografia, espaçamento e componentes ópticos reutilizáveis.
 - `com.nous.camera.core.model`: Contratos imutáveis (`ImageDiagnosis`, `EnhancementPlan`, `QualityReport`, `PhotoEntry`).
 - `com.nous.camera.core.database` & `datastore`: Persistência local Room e preferências DataStore.
-- `com.nous.camera.engine.analyzer`: Diagnóstico em 3 níveis (OpenCV/Math + ML Kit Face/Segmentation + Heurísticas de Retrato/Noite).
+- `com.nous.camera.engine.analyzer`: Diagnostico em tres niveis (OpenCV/Math + ML Kit Face/Segmentation + heuristicas de Retrato/Noite); AdaptivePhotoNet pode analisar proxy 224x224 e anexar receita ao diagnostico.
 - `com.nous.camera.engine.decision`: Motor determinístico de regras e calibração contínua.
-- `com.nous.camera.engine.router`: Executores `LiteRT`/`ONNX` (`Zero-DCE++`, `SCI`), upsampling de curvas em resolução nativa e filtros `OpenCV` LAB.
+- `com.nous.camera.engine.router`: Executores LiteRT (Zero-DCE++, SCI), AdaptivePhotoNetRunner via ONNX Runtime CPU, aplicacao da receita em resolucao nativa, upsampling de curvas e filtros OpenCV LAB.
 - `com.nous.camera.engine.quality`: `QualityGate` anti-degradação (Highlight Guard, Skin Hue Lock, SSIM).
 - `com.nous.camera.feature.{camera,reveal,roll,settings}`: Telas Compose, `ViewModel`s com DI via `AppContainer` e estados selados `UiState`.
 - `com.nous.camera.navigation`: Grafo tipado `Jetpack Navigation 3` e suporte adaptativo `WindowSizeClass`.
+
+
+# Mandatory Context Optimization Protocol
+
+Use Context Mode MCP tools whenever available to minimize token consumption without compromising task quality, correctness, or autonomy.
+
+## General rules
+
+- Prefer Context Mode when processing potentially large tool outputs.
+- Never load large raw datasets into the conversation when local processing can extract the required information.
+- Preserve all relevant technical information, error details, file paths, line numbers, stack traces, and diagnostic evidence.
+- Do not sacrifice correctness merely to reduce token consumption.
+
+## Tool routing
+
+### ctx_execute
+
+Prefer this tool for:
+
+- Build and compilation logs.
+- Test execution and analysis.
+- Large terminal outputs.
+- JSON and XML processing.
+- Dependency analysis.
+- Git history and statistics.
+- API responses.
+- Large file analysis.
+- Codebase statistics.
+- Data filtering and aggregation.
+
+Write scripts that process data locally and print only actionable results.
+
+### ctx_batch
+
+Use this tool when multiple independent commands or searches are required. Batch related operations and specify targeted queries to retrieve relevant results.
+
+### ctx_index
+
+Use this tool to index:
+
+- External documentation.
+- Large reference files.
+- Architecture documents.
+- API specifications.
+- Large logs.
+- Technical research materials.
+
+Avoid indexing secrets, credentials, generated build artifacts, and unnecessary binary files.
+
+### ctx_search
+
+Search indexed information before reading large source documents again.
+
+Retrieve only the sections relevant to the current task. Expand the search whenever the available evidence is insufficient.
+
+## Code editing
+
+Continue using native file editing and patching tools for precise modifications.
+
+Use targeted file reads when exact source code is necessary. Never edit code based solely on incomplete summaries.
+
+## Autonomous execution
+
+Do not interrupt work merely because a Context Mode tool fails. Diagnose the failure, attempt recovery, and fall back to native tools when necessary.
+
+Avoid repeating commands or loading previously processed information unless verification requires it.
+
+## Efficiency monitoring
+
+Use ctx_stats when requested to report Context Mode savings.
+
+The primary objective is to minimize the total tokens required to complete a task successfully, not merely the size of individual tool responses.
