@@ -1,6 +1,6 @@
 package com.nous.camera.core.model
 /**
- * Identificadores oficiais dos modelos neurais LiteRT baixados sob demanda via Hugging Face.
+ * Identificadores dos modelos neurais suportados pelo aplicativo.
  */
 enum class NeuralModelId(val fileName: String) {
     ADAPTIVE_PHOTO_NET_INT8("adaptive_photo_mobile_int8_qdq.onnx"),
@@ -34,6 +34,7 @@ data class NeuralModelSpec(
     val roleSummary: String,
     val isEssential: Boolean,
     val format: NeuralModelFormat = NeuralModelFormat.TFLITE,
+    val bundledOnly: Boolean = false,
 ) {
     val fileName: String get() = id.fileName
 }
@@ -41,8 +42,8 @@ enum class NeuralModelFormat { TFLITE, ONNX }
 /**
  * Catálogo fechado de modelos LiteRT compatíveis com GPU/CPU no dispositivo.
  *
- * Regras PH-02: todos os modelos da pipeline sao essenciais (isEssential = true).
- * Nao existem modulos opcionais para o usuario.
+ * Specs podem ser essenciais ou opcionais. Modelos ainda sem artefato verificado
+ * permanecem desabilitados para download e nao sao contados como parte do pack local.
  */
 object NousModelCatalog {
     val entries: List<NeuralModelSpec> = listOf(
@@ -54,7 +55,8 @@ object NousModelCatalog {
             sha256 = "ebfd37c2e672e06782be31b80f4eec73f3a4772bcae5d435c208cb297d82a95d",
             sizeBytes = 6_640_886L,
             roleSummary = "Analisa miniatura 224x224 e prevê 21 ajustes fotográficos para aplicação determinística em resolução nativa. Licença do projeto: Apache-2.0.",
-            isEssential = true,
+            isEssential = false,
+            bundledOnly = true,
             format = NeuralModelFormat.ONNX,
         ),
         NeuralModelSpec(
@@ -66,6 +68,7 @@ object NousModelCatalog {
             sizeBytes = 178_900L,
             roleSummary = "Recuperação de exposição e sombras em proxy 512p com 58 nós nativos em GPU.",
             isEssential = true,
+            bundledOnly = true,
         ),
         NeuralModelSpec(
             id = NeuralModelId.VDSR_DETAIL_FP16,
@@ -75,7 +78,8 @@ object NousModelCatalog {
             sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
             sizeBytes = 0L,
             roleSummary = "Modelo ONNX de síntese de textura para recuperação de detalhes finos em resolução nativa. Substitui VDSR. Hash e tamanho ainda não medidos (placeholders).",
-            isEssential = true,
+            isEssential = false,
+            bundledOnly = true,
             format = NeuralModelFormat.ONNX,
         ),
         NeuralModelSpec(
@@ -87,6 +91,7 @@ object NousModelCatalog {
             sizeBytes = 88_230_272L,
             roleSummary = "Máscara alfa contínua de corpo e cabelo para separar sujeito e fundo sem halos.",
             isEssential = true,
+            bundledOnly = true,
         ),
         // Novos modelos da pipeline unificada (PH-02)
         NeuralModelSpec(
@@ -97,7 +102,8 @@ object NousModelCatalog {
             sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
             sizeBytes = 0L,
             roleSummary = "Modelo IAT para correção automática de exposição em baixa resolução, aplicado via curvas tonais na resolução nativa. Hash e tamanho ainda não medidos (placeholders).",
-            isEssential = true,
+            isEssential = false,
+            bundledOnly = true,
             format = NeuralModelFormat.ONNX,
         ),
         NeuralModelSpec(
@@ -108,18 +114,19 @@ object NousModelCatalog {
             sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
             sizeBytes = 0L,
             roleSummary = "LUT 3D gerada adaptativamente por imagem para mapeamento de cores local. Hash e tamanho ainda não medidos (placeholders).",
-            isEssential = true,
+            isEssential = false,
             format = NeuralModelFormat.ONNX,
         ),
         NeuralModelSpec(
             id = NeuralModelId.DEPTH_ANYTHING_V2_SMALL,
             title = "Depth Anything V2 Pequeno ONNX",
-            repoId = "nous-camera/depth-anything-v2-small-onnx",
-            downloadUrl = "https://huggingface.co/nous-camera/depth-anything-v2-small-onnx/resolve/main/depth_anything_v2_small.onnx",
-            sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
-            sizeBytes = 0L,
-            roleSummary = "Estimativa de profundidade monocular leve para máscara de cena e ajuste seletivo de profundidade. Hash e tamanho ainda não medidos (placeholders).",
+            repoId = "onnx-community/depth-anything-v2-small",
+            downloadUrl = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx",
+            sha256 = "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
+            sizeBytes = 49_642_442L,
+            roleSummary = "Depth Anything V2 Small ONNX Apache-2.0, tensores float32, saída ampliada pelo runner a 384x384.",
             isEssential = true,
+            bundledOnly = true,
             format = NeuralModelFormat.ONNX,
         ),
         NeuralModelSpec(
@@ -130,7 +137,8 @@ object NousModelCatalog {
             sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
             sizeBytes = 0L,
             roleSummary = "Restauração facial leve para preservação de identidade e textura de pele. Hash e tamanho ainda não medidos (placeholders).",
-            isEssential = true,
+            isEssential = false,
+            bundledOnly = true,
             format = NeuralModelFormat.TFLITE,
         ),
         NeuralModelSpec(
@@ -141,7 +149,8 @@ object NousModelCatalog {
             sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
             sizeBytes = 0L,
             roleSummary = "Identidade facial leve para gate de proteção de retrato no QualityGate. Hash e tamanho ainda não medidos (placeholders).",
-            isEssential = true,
+            isEssential = false,
+            bundledOnly = true,
             format = NeuralModelFormat.TFLITE,
         ),
     )

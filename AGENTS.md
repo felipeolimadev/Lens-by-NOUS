@@ -1,8 +1,7 @@
 # AGENTS.md: Guia Mestre para Agentes no NOUS-Camera
 
-## Seleção obrigatória de executores
-- Para qualquer tarefa neste workspace e para qualquer uso de ferramentas, os executores permitidos são somente `gpt-6-luna` ou `gpt-5.6-luna`.
-- O agente principal atua somente como coordenador; não executa tarefas nem usa ferramentas diretamente. Deve encaminhar execução a um executor permitido.
+## Seleção de executores
+- Agentes podem ser usados quando ajudarem a dividir trabalho independente. O agente principal também pode executar tarefas e usar ferramentas diretamente, coordenando a entrega.
 
 Este repositório contém o **NOUS-Camera**, um aplicativo Android nativo de câmera e revelação fotográfica computacional **100% offline**, construído em Kotlin e Jetpack Compose.
 
@@ -22,7 +21,7 @@ Antes de escrever código, criar layouts ou alterar modelos de imagem, leia este
    - `4. QualityGate` (verifica clipping, matiz de pele e SSIM; reduz intensidade ou reverte etapas que degradem a foto)
 3. **Respeito a Fotos Já Boas e Cenas Noturnas:** Se o diagnóstico apontar exposição, cor e contraste equilibrados, ou uma cena noturna/low-key intencional, o motor não deve lavar as sombras nem forçar edições desnecessárias.
 4. **Execução 100% Offline e Segura em Memória (Alvo: Poco X8 Pro, 8 GB RAM):**
-   - Images, faces, and telemetry are never sent to external servers. Optional models may be downloaded from Hugging Face over HTTPS with SHA-256 verification; network access is only for model weights, while all photo analysis and editing stay on-device. Never bundle model weights in the APK.
+   - Images, faces, and telemetry are never sent to external servers. Model weights may be bundled in the APK when their license permits redistribution. Bundled assets must be versioned, validated with SHA-256, and documented with source and license; runtime photo analysis and editing stay on-device. Do not require network access to obtain bundled models.
    - **Proibido** passar bitmaps de 12 MP a 48 MP diretamente dentro de redes neurais densas. Execute modelos leves (`Zero-DCE++`, `SCI`) em proxy subamostrado (`384p` a `512p`) para obter mapas suaves de curvas/iluminação e aplique a transformação matemática na resolução nativa (`<= 16 MP` no buffer de trabalho).
    - Modelos pesados (`IC-Light` ~4-5 GB, `Retinexformer` full-res) pertencem exclusivamente à Fase v2 como módulos opcionais desacoplados.
 

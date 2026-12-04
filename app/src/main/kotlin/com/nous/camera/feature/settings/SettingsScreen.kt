@@ -412,12 +412,14 @@ private fun NeuralModelsSectionContent(
                         }
                         if (anyDownloading) {
                             androidx.compose.material3.CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(OpticalDimensions.iconMedium),
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         } else if (isComplete) {
-                            androidx.compose.material.icons.outlined.CheckCircle(
-                                modifier = Modifier.size(24.dp),
+                            Icon(
+                                imageVector = Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(OpticalDimensions.iconMedium),
                                 tint = MaterialTheme.opticalColors.positiveTone,
                             )
                         }
@@ -427,7 +429,7 @@ private fun NeuralModelsSectionContent(
                         progress = { progressFraction },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = spacing.s2),
+                                .padding(top = spacing.s2),
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     )

@@ -50,12 +50,31 @@ class OnnxDepthEstimatorRunner(
                     FloatBuffer.wrap(input),
                     longArrayOf(1, 3, INPUT_SIDE.toLong(), INPUT_SIDE.toLong()),
                 ).use { imageTensor ->
-                    activeSession.run(mapOf("input" to imageTensor)).use { results ->
+                    val inputName = activeSession.inputNames.firstOrNull()
+                        ?: return@withContext null
+                    activeSession.run(mapOf(inputName to imageTensor)).use { results ->
                         val depthData = extractFloatArray(results.get(0))
-                        if (depthData.size != INPUT_SIDE * INPUT_SIDE) {
+                        val outputInfo = activeSession.outputInfo.values.firstOrNull()
+                            ?: return@withContext null
+                        val outputShape = outputInfo.info as? ai.onnxruntime.TensorInfo
+                            ?: return@withContext null
+                        val outputHeight = outputShape.shape.getOrNull(outputShape.shape.lastIndex - 1)?.toInt()
+                            ?: return@withContext null
+                        val outputWidth = outputShape.shape.lastOrNull()?.toInt()
+                            ?: return@withContext null
+                        if (outputHeight <= 0 || outputWidth <= 0 ||
+                            depthData.size != outputHeight * outputWidth
+                        ) {
                             return@withContext null
                         }
-                        val depthMap = buildDepthMap(depthData, INPUT_SIDE, INPUT_SIDE)
+                        val resized = resizeDepthMap(
+                            depthData,
+                            outputWidth,
+                            outputHeight,
+                            INPUT_SIDE,
+                            INPUT_SIDE,
+                        )
+                        val depthMap = buildDepthMap(resized, INPUT_SIDE, INPUT_SIDE)
                         depthMap
                     }
                 }
@@ -114,6 +133,34 @@ class OnnxDepthEstimatorRunner(
         } else {
             (sorted[n / 2 - 1] + sorted[n / 2]) / 2f
         }
+    }
+
+    private fun resizeDepthMap(
+        source: FloatArray,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        targetWidth: Int,
+        targetHeight: Int,
+    ): FloatArray {
+        val resized = FloatArray(targetWidth * targetHeight)
+        for (y in 0 until targetHeight) {
+            val sourceY = y.toFloat() * sourceHeight / targetHeight
+            val y0 = sourceY.toInt().coerceIn(0, sourceHeight - 1)
+            val y1 = (y0 + 1).coerceAtMost(sourceHeight - 1)
+            val fy = sourceY - y0
+            for (x in 0 until targetWidth) {
+                val sourceX = x.toFloat() * sourceWidth / targetWidth
+                val x0 = sourceX.toInt().coerceIn(0, sourceWidth - 1)
+                val x1 = (x0 + 1).coerceAtMost(sourceWidth - 1)
+                val fx = sourceX - x0
+                val top = source[y0 * sourceWidth + x0] * (1f - fx) +
+                    source[y0 * sourceWidth + x1] * fx
+                val bottom = source[y1 * sourceWidth + x0] * (1f - fx) +
+                    source[y1 * sourceWidth + x1] * fx
+                resized[y * targetWidth + x] = top * (1f - fy) + bottom * fy
+            }
+        }
+        return resized
     }
 
     private fun prepareDepthInput(bitmap: Bitmap): FloatArray {

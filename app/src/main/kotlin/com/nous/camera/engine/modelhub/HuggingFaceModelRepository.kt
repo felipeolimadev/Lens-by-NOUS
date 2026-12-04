@@ -20,8 +20,11 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,10 +45,19 @@ class HuggingFaceModelRepository(
         NeuralModelId.entries.forEach { put(it, Mutex()) }
     }
     private val activeDownloads = ConcurrentHashMap<NeuralModelId, Job>()
+    private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _modelsState = MutableStateFlow<List<NeuralModelItemState>>(emptyList())
     override val modelsState: StateFlow<List<NeuralModelItemState>> = _modelsState.asStateFlow()
     init {
         refreshDiskState()
+        repositoryScope.launch {
+            NousModelCatalog.entries.forEach { spec ->
+                mutexFor(spec.id).withLock {
+                    runCatching { installBundledModel(spec) }
+                }
+            }
+            refreshDiskState()
+        }
     }
     override fun resolveInstalledModelPath(id: NeuralModelId): String? {
         val spec = NousModelCatalog.specFor(id)
@@ -61,6 +73,14 @@ class HuggingFaceModelRepository(
                 return@withLock
             }
             withContext(Dispatchers.IO) {
+                if (installBundledModel(spec)) {
+                    updateItemState(id, ModelInstallState.Installed(target.absolutePath, target.length()))
+                    return@withContext
+                }
+                if (spec.bundledOnly) {
+                    updateItemState(id, ModelInstallState.Failed("O modelo empacotado ${spec.title} não está disponível ou falhou na validação."))
+                    return@withContext
+                }
                 val job = coroutineContext[Job]
                 if (job != null) {
                     activeDownloads[id] = job
@@ -99,7 +119,7 @@ class HuggingFaceModelRepository(
     }
     override suspend fun downloadUnifiedPipelinePack() {
         for (spec in NousModelCatalog.entries.filter { it.isEssential }) {
-            if (resolveInstalledModelPath(spec.id) == null) {
+            if (!isValidInstalledFile(modelFile(spec), spec)) {
                 downloadModel(spec.id)
             }
         }
@@ -140,6 +160,45 @@ class HuggingFaceModelRepository(
         File(modelsDir, spec.fileName)
     private fun partFile(spec: NeuralModelSpec): File =
         File(modelsDir, "${spec.fileName}.part")
+
+    /** Copies a packaged model to private storage so inference runtimes can open a file path. */
+    private fun installBundledModel(spec: NeuralModelSpec): Boolean {
+        val assetPath = "$BUNDLED_MODELS_ASSET_DIR/${spec.fileName}"
+        val bundledNames = context.assets.list(BUNDLED_MODELS_ASSET_DIR).orEmpty()
+        if (spec.fileName !in bundledNames) return false
+
+        modelsDir.mkdirs()
+        val target = modelFile(spec)
+        val part = File(modelsDir, "${spec.fileName}.bundle-${Thread.currentThread().id}.part")
+        val digest = MessageDigest.getInstance("SHA-256")
+        var copiedBytes = 0L
+        try {
+            context.assets.open(assetPath).use { input ->
+                part.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) continue
+                        output.write(buffer, 0, read)
+                        digest.update(buffer, 0, read)
+                        copiedBytes += read
+                    }
+                }
+            }
+            if (copiedBytes != spec.sizeBytes ||
+                !digest.digest().toLowerHex().equals(spec.sha256, ignoreCase = true) ||
+                !isValidModelHeader(part, spec)
+            ) {
+                throw IOException("Asset empacotado invÃ¡lido para ${spec.title}.")
+            }
+            movePartToTarget(part, target)
+            return true
+        } catch (t: Throwable) {
+            part.delete()
+            throw t
+        }
+    }
     private fun diskStateFor(spec: NeuralModelSpec): ModelInstallState {
         val target = modelFile(spec)
         return if (isValidInstalledFile(target, spec)) {
@@ -321,6 +380,7 @@ class HuggingFaceModelRepository(
         return String(out)
     }
     companion object {
+        private const val BUNDLED_MODELS_ASSET_DIR = "models"
         private const val XNNPACK_CACHE_SUFFIX = ".xnnpack_cache"
         private const val TFL3_HEADER_BYTES = 8
         private const val STREAM_BUFFER_BYTES = 32 * 1024

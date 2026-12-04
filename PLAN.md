@@ -158,7 +158,7 @@ NOUS-Camera/
 
 ## 7. Spike de Edição Generativa Local (DreamLite Mobile / BlazeEdit)
 
-Esta trilha é experimental e não substitui o pipeline fiel do MVP. Os pesos devem ser baixados sob demanda pelo app, nunca incluídos no APK, e nenhuma imagem ou instrução do usuário pode ser enviada a serviços remotos.
+Esta trilha é experimental e não substitui o pipeline fiel do MVP. Pesos de modelos aprovados para redistribuição podem ser incluídos no APK, com licença, origem, tamanho e SHA-256 registrados. Modelos sem licença confirmada não podem ser empacotados. Nenhuma imagem ou instrução do usuário pode ser enviada a serviços remotos.
 
 ### Situação da pesquisa
 - **DreamLite Mobile:** checkpoint `carlofkl/DreamLite-mobile`, 0,39B parâmetros, variante destilada de 4 passos e resolução anunciada de 1024x1024. A pipeline depende de Qwen3-VL, U-Net customizada e VAE; os exemplos oficiais usam Diffusers/PyTorch e os resultados móveis publicados são para iPhone, não Android/MediaTek. O model card declara CC BY-NC 4.0 e o repositório limita os pesos a uso não comercial/pesquisa. Não oferecer download até validar a licença para o uso pretendido e obter conversão/runtime Android local utilizável.
@@ -169,9 +169,10 @@ Esta trilha é experimental e não substitui o pipeline fiel do MVP. Os pesos de
 1. Confirmar checkpoint oficial, licença aplicável aos pesos e permissão de uso/distribuição via download no app.
 2. Demonstrar conversão e inferência Android offline em runtime compatível, incluindo tamanho do pacote de pesos, integridade SHA-256 e pico de memória.
 3. Executar no Poco e medir tempo, memória, temperatura e estabilidade; comparar com o pipeline atual em conjunto licenciado diverso.
-4. Só então adicionar o modelo ao catálogo sob demanda e à interface de edição generativa. Até lá, manter o pipeline atual como única opção e não apresentar modelos incompatíveis como instaláveis.## 8. AdaptivePhotoNet, receita fotográfica local
+4. Só então adicionar o modelo ao catálogo e à interface de edição generativa, como asset local no APK quando houver licença de redistribuição. Até lá, manter o pipeline atual como única opção e não apresentar modelos incompatíveis como instaláveis.
+## 8. AdaptivePhotoNet, receita fotográfica local
 
-O AdaptivePhotoNet é uma rede ONNX que prevê ajustes fotográficos, não um gerador de pixels. O arquivo `Phitran21/AdaptivePhotoNet-6M-ONNX/adaptive_photo_mobile_int8_qdq.onnx` tem 6.640.886 bytes e SHA-256 `ebfd37c2e672e06782be31b80f4eec73f3a4772bcae5d435c208cb297d82a95d`. O app baixa esse arquivo sob demanda para o armazenamento privado, valida tamanho e hash, e não inclui os pesos no APK.
+O AdaptivePhotoNet é uma rede ONNX que prevê ajustes fotográficos, não um gerador de pixels. O arquivo `Phitran21/AdaptivePhotoNet-6M-ONNX/adaptive_photo_mobile_int8_qdq.onnx` tem 6.640.886 bytes e SHA-256 `ebfd37c2e672e06782be31b80f4eec73f3a4772bcae5d435c208cb297d82a95d`. Pode ser empacotado como asset local após confirmação dos direitos dos pesos e do dataset, validação de tamanho e hash.
 
 ### Fluxo implementado
 - `DefaultImageAnalyzer` cria uma prévia de análise 224x224 e chama `AdaptivePhotoNetRunner` somente se o modelo estiver instalado. A entrada `image` é RGB, NCHW, float32 em `[0,1]`; `style_id` é int64.
@@ -182,5 +183,5 @@ O AdaptivePhotoNet é uma rede ONNX que prevê ajustes fotográficos, não um ge
 
 ### Integridade, licença e limitações
 - A licença Apache-2.0 foi confirmada no repositório de código oficial associado. O model card do Hugging Face não declara seu próprio campo de licença; antes de redistribuir ou usar comercialmente, confirme se os pesos estão cobertos pelos termos do projeto e verifique os direitos relacionados ao dataset.
-- O modelo é opcional no hub do app. O usuário pode baixá-lo em Ajustes; fotos não saem do Poco. O primeiro download exige internet.
+- O modelo não está incluído no APK: o repositório do código declara Apache-2.0, mas a licença dos pesos e os direitos do dataset precisam ser confirmados antes da redistribuição. Fotos não saem do Poco.
 - A compilação Kotlin passou, mas desempenho, qualidade visual e compatibilidade no Poco X8 Pro ainda precisam de avaliação no aparelho com fotos variadas. Não afirmar qualidade profissional ou superioridade antes dessa avaliação.
