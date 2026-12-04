@@ -154,15 +154,20 @@ object FrequencySeparationBlender {
     ): Bitmap {
         val tonalMat = Mat()
         val synthMat = Mat()
+        val tonalRgb = Mat()
+        val synthRgb = Mat()
         Utils.bitmapToMat(tonal, tonalMat)
         Utils.bitmapToMat(synth, synthMat)
 
-        // Converte BGR para float
-        // (OpenCV carrega como BGRA 8UC4, convertemos para 32FC3)
+        // bitmapToMat produz BGRA (4 canais); o gainMap é RGB (3 canais).
+        // Remova alpha e normalize a ordem dos canais antes das operações por pixel.
+        Imgproc.cvtColor(tonalMat, tonalRgb, Imgproc.COLOR_RGBA2RGB)
+        Imgproc.cvtColor(synthMat, synthRgb, Imgproc.COLOR_RGBA2RGB)
+
         val tonalFloat = Mat()
         val synthFloat = Mat()
-        tonalMat.convertTo(tonalFloat, CvType.CV_32FC3)
-        synthMat.convertTo(synthFloat, CvType.CV_32FC3)
+        tonalRgb.convertTo(tonalFloat, CvType.CV_32FC3)
+        synthRgb.convertTo(synthFloat, CvType.CV_32FC3)
 
         // Normaliza para [0,1]
         Core.divide(tonalFloat, Scalar.all(255.0), tonalFloat)
@@ -203,6 +208,8 @@ object FrequencySeparationBlender {
         // Libera recursos OpenCV
         tonalMat.release()
         synthMat.release()
+        tonalRgb.release()
+        synthRgb.release()
         tonalFloat.release()
         synthFloat.release()
         tonalLow.release()
