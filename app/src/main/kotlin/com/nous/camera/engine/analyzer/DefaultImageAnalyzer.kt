@@ -10,6 +10,7 @@ import com.nous.camera.core.model.SceneProfile
 import com.nous.camera.core.model.SubjectMask
 import com.nous.camera.core.model.pipeline.ImageAnalyzer
 import com.nous.camera.engine.router.AdaptivePhotoNetRunner
+import com.nous.camera.engine.router.OnnxDepthEstimatorRunner
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -26,6 +27,7 @@ class DefaultImageAnalyzer(
     private val faceAnalyzer: MlKitFaceAnalyzer = MlKitFaceAnalyzer(),
     private val subjectSegmenter: LiteRtSubjectSegmenter = LiteRtSubjectSegmenter(),
     private val adaptivePhotoNetRunner: AdaptivePhotoNetRunner? = null,
+    private val depthEstimatorRunner: OnnxDepthEstimatorRunner? = null,
 ) : ImageAnalyzer, AutoCloseable {
 
     override suspend fun analyze(bitmap: Bitmap): ImageDiagnosis = withContext(Dispatchers.Default) {
@@ -71,14 +73,18 @@ class DefaultImageAnalyzer(
             val skyMask = buildSkyMask(argb, pw, ph)
             val backgroundMask = buildBackgroundMask(subjectMaskResult, skinMask, skyMask, pw, ph)
 
-            // --- Mapa de profundidade monocular (placeholder PH-05) ---
-            // O depth runner sera injetado na PH-05. Enquanto nao disponivel, campos seguros padrao.
-            val depthMapWidth = 0
-            val depthMapHeight = 0
-            val depthMap = floatArrayOf()
-            val subjectDepthMedian = 0f
-            val backgroundDepthMedian = 0f
-            val depthSeparationScore = 0f
+            // --- Mapa de profundidade monocular (PH-05) ---
+            val depthMapResult = if (depthEstimatorRunner != null) {
+                withContext(Dispatchers.Default) {
+                    depthEstimatorRunner.estimateDepth(proxyBitmap)
+                }
+            } else null
+            val depthMapWidth = depthMapResult?.width ?: 0
+            val depthMapHeight = depthMapResult?.height ?: 0
+            val depthMap = depthMapResult?.normalizedDepth ?: floatArrayOf()
+            val subjectDepthMedian = depthMapResult?.subjectDepthMedian ?: 0f
+            val backgroundDepthMedian = depthMapResult?.backgroundDepthMedian ?: 0f
+            val depthSeparationScore = depthMapResult?.depthSeparationScore ?: 0f
 
             // Level C
             val faces = faceOutput.faces
@@ -237,6 +243,7 @@ class DefaultImageAnalyzer(
     override fun close() {
         faceAnalyzer.close()
         subjectSegmenter.close()
+        depthEstimatorRunner?.close()
     }
 
     private fun estimateFaceLuma(

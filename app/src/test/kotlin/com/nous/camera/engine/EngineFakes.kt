@@ -8,6 +8,7 @@ import com.nous.camera.core.model.SceneProfile
 import com.nous.camera.core.model.pipeline.EnhancementRouter
 import com.nous.camera.core.model.pipeline.ImageAnalyzer
 import com.nous.camera.core.model.pipeline.RouterOutput
+import com.nous.camera.engine.router.OnnxDepthEstimatorRunner
 
 /**
  * Deterministic test double for [ImageAnalyzer] avoiding Mockito on CameraX/Bitmap types.
@@ -21,6 +22,7 @@ class FakeImageAnalyzer(
         hasFace = false,
         highlightClipRatio = 0f,
     ),
+    var depthEstimatorRunner: OnnxDepthEstimatorRunner? = null,
 ) : ImageAnalyzer {
 
     var analyzeCallCount: Int = 0

@@ -17,9 +17,12 @@ enum class NeuralModelId(val fileName: String) {
 /**
  * Especificação auditável e hash SHA-256 de cada modelo público no Hugging Face.
  *
- * Nota: modelos com sha256 e sizeBytes ainda não medidos usam placeholder (hash zero e 0 bytes).
- * Os hashes reais devem ser preenchidos após o download e verificação dos artefatos finais,
- * conforme documentado em tools/export_models/.
+ * NOTA CRÍTICA (PH-02): Modelos com sha256 = "0..." e sizeBytes = 0L são PLACEHOLDERS.
+ * ANTES DE RELEASE: executar tools/export_models/export_models.py para cada modelo,
+ * hospedar os artefatos reais no Hugging Face (repos listados em repoId), e preencher
+ * sha256 e sizeBytes reais no catálogo. URLs de download (downloadUrl) DEVEM apontar
+ * para artefatos reais em https://huggingface.co/<repoId>/resolve/main/<fileName>.
+ * NUNCA commitar placeholders em build de release.
  */
 data class NeuralModelSpec(
     val id: NeuralModelId,

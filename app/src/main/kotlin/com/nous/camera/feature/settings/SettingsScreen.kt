@@ -71,6 +71,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenModelSettings: (() -> Unit)? = null,
 ) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val modelsState by viewModel.modelsState.collectAsStateWithLifecycle()
@@ -84,9 +85,8 @@ fun SettingsScreen(
         onShowFramingGridChange = viewModel::onShowFramingGridChange,
         modifier = modifier,
         modelsState = modelsState,
-        onDownloadModel = viewModel::onDownloadModel,
         onDownloadEssentialPack = viewModel::onDownloadEssentialPack,
-        onDeleteModel = viewModel::onDeleteModel,
+        onOpenModelDetails = onOpenModelSettings ?: {},
     )
 }
 
@@ -101,9 +101,8 @@ internal fun SettingsScreenContent(
     onShowFramingGridChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     modelsState: List<NeuralModelItemState> = defaultCatalogPreviewState(),
-    onDownloadModel: (NeuralModelId) -> Unit = {},
     onDownloadEssentialPack: () -> Unit = {},
-    onDeleteModel: (NeuralModelId) -> Unit = {},
+    onOpenModelDetails: () -> Unit = {},
 ) {
     val spacing = MaterialTheme.spacing
     val layoutDirection = LocalLayoutDirection.current
@@ -228,9 +227,8 @@ internal fun SettingsScreenContent(
                 SettingsSectionCard(title = "Modelos Neurais On-Device (Hugging Face)") {
                     NeuralModelsSectionContent(
                         modelsState = modelsState,
-                        onDownloadModel = onDownloadModel,
                         onDownloadEssentialPack = onDownloadEssentialPack,
-                        onDeleteModel = onDeleteModel,
+                        onOpenModelDetails = onOpenModelDetails,
                     )
                 }
             }
@@ -359,16 +357,17 @@ private fun SettingsSwitchRow(
 @Composable
 private fun NeuralModelsSectionContent(
     modelsState: List<NeuralModelItemState>,
-    onDownloadModel: (NeuralModelId) -> Unit,
     onDownloadEssentialPack: () -> Unit,
-    onDeleteModel: (NeuralModelId) -> Unit,
+    onOpenModelDetails: () -> Unit,
 ) {
     val spacing = MaterialTheme.spacing
     val essentialModels = modelsState.filter { it.spec.isEssential }
-    val anyEssentialDownloading = essentialModels.any { it.state is ModelInstallState.Downloading }
-    val needsEssentialDownload = essentialModels.any {
-        it.state is ModelInstallState.NotInstalled || it.state is ModelInstallState.Failed
-    }
+    val installedCount = essentialModels.count { it.state is ModelInstallState.Installed }
+    val totalCount = essentialModels.size
+    val anyDownloading = essentialModels.any { it.state is ModelInstallState.Downloading }
+    val anyFailed = essentialModels.any { it.state is ModelInstallState.Failed }
+    val progressFraction = if (totalCount > 0) installedCount.toFloat() / totalCount.toFloat() else 0f
+    val isComplete = installedCount == totalCount && !anyDownloading
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -378,221 +377,93 @@ private fun NeuralModelsSectionContent(
             verticalArrangement = Arrangement.spacedBy(spacing.s3),
         ) {
             Text(
-                text = "Os modelos são baixados sob demanda direto do Hugging Face (HTTPS com validação SHA-256) e executados 100% offline nas suas fotos, sem inflar o tamanho do APK.",
+                text = "A pipeline neural unificada de 9 modelos roda 100% offline. Os pesos são baixados uma vez do Hugging Face (HTTPS, SHA-256 verificado) e nunca saem do dispositivo.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (needsEssentialDownload && !anyEssentialDownloading) {
-                Button(
-                    onClick = onDownloadEssentialPack,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = OpticalDimensions.touchTargetMin),
-                ) {
-                    Text(
-                        text = "Baixar pacote essencial (1,5 MB)",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-            }
-        }
-
-        modelsState.forEach { itemState ->
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            NeuralModelItemRow(
-                itemState = itemState,
-                onDownloadModel = onDownloadModel,
-                onDeleteModel = onDeleteModel,
-            )
-        }
-    }
-}
-
-@Composable
-private fun NeuralModelItemRow(
-    itemState: NeuralModelItemState,
-    onDownloadModel: (NeuralModelId) -> Unit,
-    onDeleteModel: (NeuralModelId) -> Unit,
-) {
-    val spacing = MaterialTheme.spacing
-    val opticalColors = MaterialTheme.opticalColors
-    val spec = itemState.spec
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(spacing.s4),
-        verticalArrangement = Arrangement.spacedBy(spacing.s2),
-    ) {
-        Text(
-            text = spec.title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+            // Unified pipeline status card
             Surface(
-                modifier = Modifier.weight(1f, fill = false),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = MaterialTheme.shapes.small,
-                border = BorderStroke(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = MaterialTheme.shapes.medium,
+                border = androidx.compose.foundation.BorderStroke(
                     width = OpticalDimensions.hairline,
                     color = MaterialTheme.colorScheme.outlineVariant,
                 ),
             ) {
-                Text(
-                    text = spec.repoId,
-                    style = MaterialTheme.telemetryTypography.telemetrySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(
-                        horizontal = spacing.s2,
-                        vertical = spacing.s1,
-                    ),
-                )
-            }
-            Spacer(modifier = Modifier.width(spacing.s2))
-            Text(
-                text = formatModelSizeMb(spec.sizeBytes),
-                style = MaterialTheme.telemetryTypography.telemetrySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Text(
-            text = spec.roleSummary,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        when (val state = itemState.state) {
-            is ModelInstallState.NotInstalled -> {
-                OutlinedButton(
-                    onClick = { onDownloadModel(spec.id) },
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.heightIn(min = OpticalDimensions.touchTargetMin),
-                ) {
-                    Text(
-                        text = "Baixar",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-            }
-
-            is ModelInstallState.Downloading -> {
-                val totalBytes = if (state.totalBytes > 0L) state.totalBytes else spec.sizeBytes
-                val percent = (state.progressFraction * 100f).toInt().coerceIn(0, 100)
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s2),
-                ) {
-                    LinearProgressIndicator(
-                        progress = { state.progressFraction },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    )
+                Column(modifier = Modifier.padding(spacing.s4)) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics(mergeDescendants = true) {},
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "$percent%",
-                            style = MaterialTheme.telemetryTypography.telemetrySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = "${formatModelSizeMb(state.downloadedBytes)} / ${formatModelSizeMb(totalBytes)}",
-                            style = MaterialTheme.telemetryTypography.telemetrySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column {
+                            Text(
+                                text = "Pipeline Neural Unificada",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "$installedCount de $totalCount modelos instalados",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (anyDownloading) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else if (isComplete) {
+                            androidx.compose.material.icons.outlined.CheckCircle(
+                                modifier = Modifier.size(24.dp),
+                                tint = MaterialTheme.opticalColors.positiveTone,
+                            )
+                        }
                     }
-                }
-            }
 
-            is ModelInstallState.Installed -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { progressFraction },
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(end = spacing.s2)
-                            .semantics(mergeDescendants = true) {},
-                        horizontalArrangement = Arrangement.spacedBy(spacing.s1),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CheckCircle,
-                            contentDescription = null,
-                            tint = opticalColors.positiveTone,
-                            modifier = Modifier.size(OpticalDimensions.iconSmall),
-                        )
-                        Text(
-                            text = "Instalado · SHA-256 verificado",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = opticalColors.positiveTone,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { onDeleteModel(spec.id) },
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.heightIn(min = OpticalDimensions.touchTargetMin),
-                    ) {
-                        Text(
-                            text = "Remover",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-            }
-
-            is ModelInstallState.Failed -> {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(spacing.s2),
-                ) {
-                    Text(
-                        text = state.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = opticalColors.negativeTone,
+                            .fillMaxWidth()
+                            .padding(top = spacing.s2),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     )
-                    Button(
-                        onClick = { onDownloadModel(spec.id) },
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.heightIn(min = OpticalDimensions.touchTargetMin),
-                    ) {
-                        Text(
-                            text = "Tentar novamente",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+
+                    if (!isComplete && !anyDownloading) {
+                        Button(
+                            onClick = onDownloadEssentialPack,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = spacing.s2)
+                                .heightIn(min = OpticalDimensions.touchTargetMin),
+                        ) {
+                            Text(
+                                text = if (anyFailed) "Corrigir e baixar modelos pendentes" else "Baixar pipeline completa",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    } else if (isComplete) {
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = onOpenModelDetails,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = spacing.s2)
+                                .heightIn(min = OpticalDimensions.touchTargetMin),
+                        ) {
+                            Text(
+                                text = "Ver detalhes dos modelos",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                     }
                 }
             }
         }
-    }
-}
-
-private val ptBrLocale: Locale = Locale.forLanguageTag("pt-BR")
-
-private fun formatModelSizeMb(sizeBytes: Long): String {
-    if (sizeBytes <= 0L) return "0,00 MB"
-    return if (sizeBytes < 1_048_576L) {
-        val mb = sizeBytes / 1_000_000.0
-        String.format(ptBrLocale, "%.2f MB", mb)
-    } else {
-        val mb = sizeBytes / 1_048_576.0
-        String.format(ptBrLocale, "%.1f MB", mb)
     }
 }
 

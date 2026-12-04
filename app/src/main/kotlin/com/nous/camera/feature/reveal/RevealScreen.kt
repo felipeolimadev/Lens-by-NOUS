@@ -260,11 +260,7 @@ private fun LoadedContent(
         state.result.enhancedPreview.asImageBitmap()
     }
     val activeAccelerator = state.result.qualityReport.activeAccelerator
-    val showGpuModelsPrompt = onOpenModelSettings != null && (
-        activeAccelerator.contains("Analítico", ignoreCase = true) ||
-            activeAccelerator.contains("Analitico", ignoreCase = true) ||
-            activeAccelerator.contains("Nativo", ignoreCase = true)
-        )
+    val showGpuModelsPrompt = onOpenModelSettings != null
 
     BoxWithConstraints(
         modifier = Modifier
@@ -390,7 +386,7 @@ private fun ModelSettingsPromptButton(
                 modifier = Modifier.size(OpticalDimensions.iconSmall),
             )
             Text(
-                text = "Modelos GPU do Hugging Face disponíveis em Ajustes",
+                text = "Pipeline neural unificada: 9 modelos em Ajustes",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),

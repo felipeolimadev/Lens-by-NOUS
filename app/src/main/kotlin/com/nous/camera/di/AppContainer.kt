@@ -116,6 +116,7 @@ class AppContainer(context: Context) {
             faceAnalyzer = faceAnalyzer,
             subjectSegmenter = subjectSegmenter,
             adaptivePhotoNetRunner = adaptivePhotoNetRunner,
+            depthEstimatorRunner = onnxDepthEstimatorRunner,
         )
     }
 
