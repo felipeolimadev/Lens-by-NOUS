@@ -120,7 +120,31 @@ data class ImageDiagnosis(
     val midtoneStdDev: Float = 0.22f,
     val subjectMask: SubjectMask? = null,
     val adaptivePhotoRecipe: AdaptivePhotoRecipe? = null,
+    // Máscaras semânticas normalizadas [0f, 1f] na resolução do proxy (width * height).
+    val skinMask: FloatArray = floatArrayOf(),
+    val skyMask: FloatArray = floatArrayOf(),
+    val backgroundMask: FloatArray = floatArrayOf(),
+    // Mapa de profundidade monocular normalizado [0f, 1f] (integração PH-05).
+    val depthMapWidth: Int = 0,
+    val depthMapHeight: Int = 0,
+    val depthMap: FloatArray = floatArrayOf(),
+    val subjectDepthMedian: Float = 0f,
+    val backgroundDepthMedian: Float = 0f,
+    val depthSeparationScore: Float = 0f,
+    // Métricas de textura facial agregadas sobre as regioes faciais detectadas.
+    val faceSharpnessScore: Float = 0f,
+    val faceNoiseEstimate: Float = 0f,
 ) {
     val hasPortrait: Boolean get() = faces.isNotEmpty()
     val minFaceLuminance: Float? get() = faces.minOfOrNull { it.faceLuminance }
+
+    /// Maiscara de sujeito como FloatArray (disponivel via subjectMask.legacy alpha).
+    val subjectMaskAlpha: FloatArray
+        get() = subjectMask?.alpha ?: floatArrayOf()
+
+    fun hasSubjectMask(): Boolean = subjectMask != null && subjectMask.alpha.isNotEmpty()
+    fun hasSkinMask(): Boolean = skinMask.isNotEmpty()
+    fun hasSkyMask(): Boolean = skyMask.isNotEmpty()
+    fun hasBackgroundMask(): Boolean = backgroundMask.isNotEmpty()
+    fun hasDepthMap(): Boolean = depthMap.isNotEmpty()
 }

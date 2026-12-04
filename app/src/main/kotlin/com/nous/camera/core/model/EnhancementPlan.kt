@@ -1,18 +1,20 @@
 package com.nous.camera.core.model
 
 /**
- * Etapas atômicas possíveis no pipeline de revelação computacional.
+ * Etapas fotográficas completas do pipeline NOUS Photonic 2.0.
+ * Representa todas as operações atômicas de revelação computacional,
+ * da recuperação de exposição à proteção final de altas-luzes e tom de pele.
  */
 enum class OperationType(val displayTitle: String) {
-    ADAPTIVE_PHOTO_RETOUCH("Revelação AdaptivePhotoNet"),
-    EXPOSURE_CURVE_RECOVERY("Curva tonal e exposição"),
-    PORTRAIT_SELECTIVE_FILL("Preenchimento facial"),
-    WHITE_BALANCE_NEUTRALIZATION("Balanço de branco"),
-    LOCAL_CONTRAST_LAB_CLAHE("Contraste local LAB"),
-    TONAL_S_CURVE_AND_PRESENCE("Curva óptica e presença"),
-    SELECTIVE_COLOR_VIBRANCE("Vibrância seletiva e cor"),
-    SHADOW_CHROMA_DENOISE("Redução de ruído cromático"),
-    OPTICAL_MICRO_SHARPEN("Micro-nitidez óptica"),
+    EXPOSURE_AND_CCM_RECOVERY("Exposicao e matriz de cor"),
+    ADAPTIVE_PHOTO_RETOUCH("Revelacao parametrica base"),
+    MASKED_3D_LUT_GRADING("Gradacao 3D LUT por mascara"),
+    PORTRAIT_RELIGHT_AND_FILL("Preenchimento e reluzimento retrato"),
+    GENERATIVE_TEXTURE_SYNTHESIS("Síntese de textura e limpeza"),
+    FACE_DETAIL_RESTORATION("Restauracao de detalhes faciais"),
+    FREQUENCY_SEPARATION_FUSION("Fusao por separacao de frequencias"),
+    OPTICAL_DEPTH_BOKEH("Desfoque optico por profundidade"),
+    HIGHLIGHT_AND_SKIN_GUARD("Protecao altas luzes e tom de pele"),
 }
 
 data class PlannedOperation(
@@ -28,6 +30,8 @@ data class SkippedOperation(
 
 /**
  * Plano auditável gerado pelo DecisionEngine a partir de [ImageDiagnosis].
+ * O audit trail cobre 100% de [OperationType.entries] em todos os ramos:
+ * cada tipo aparece exatamente uma vez, em [operations] ou em [skipped].
  */
 data class EnhancementPlan(
     val sceneProfile: SceneProfile,

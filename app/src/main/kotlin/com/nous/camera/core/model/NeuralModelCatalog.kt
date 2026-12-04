@@ -1,17 +1,25 @@
 package com.nous.camera.core.model
-
 /**
  * Identificadores oficiais dos modelos neurais LiteRT baixados sob demanda via Hugging Face.
  */
 enum class NeuralModelId(val fileName: String) {
     ADAPTIVE_PHOTO_NET_INT8("adaptive_photo_mobile_int8_qdq.onnx"),
     ZERO_DCE_FP16("zerodce_512_fp16.tflite"),
-    VDSR_DETAIL_FP16("vdsr_256_fp16.tflite"),
+    VDSR_DETAIL_FP16("purephoto_span_4x.onnx"),
     U2NET_MATTING_FP16("u2net_fp16.tflite"),
+    // Novos modelos da pipeline unificada e obrigatória (PH-02)
+    IAT_EXPOSURE("iat_exposure.onnx"),
+    ADAPTIVE_3DLUT("adaptive_3dlut.onnx"),
+    DEPTH_ANYTHING_V2_SMALL("depth_anything_v2_small.onnx"),
+    CODEFORMER_FP16("codeformer_fp16.tflite"),
+    MOBILEFACENET_INT8("mobilefacenet_int8.tflite"),
 }
-
 /**
  * Especificação auditável e hash SHA-256 de cada modelo público no Hugging Face.
+ *
+ * Nota: modelos com sha256 e sizeBytes ainda não medidos usam placeholder (hash zero e 0 bytes).
+ * Os hashes reais devem ser preenchidos após o download e verificação dos artefatos finais,
+ * conforme documentado em tools/export_models/.
  */
 data class NeuralModelSpec(
     val id: NeuralModelId,
@@ -26,23 +34,24 @@ data class NeuralModelSpec(
 ) {
     val fileName: String get() = id.fileName
 }
-
 enum class NeuralModelFormat { TFLITE, ONNX }
-
 /**
  * Catálogo fechado de modelos LiteRT compatíveis com GPU/CPU no dispositivo.
+ *
+ * Regras PH-02: todos os modelos da pipeline sao essenciais (isEssential = true).
+ * Nao existem modulos opcionais para o usuario.
  */
 object NousModelCatalog {
     val entries: List<NeuralModelSpec> = listOf(
         NeuralModelSpec(
             id = NeuralModelId.ADAPTIVE_PHOTO_NET_INT8,
-            title = "AdaptivePhotoNet Natural/Portrait INT8",
+            title = "AdaptivePhotoNet Natural/Retrato INT8",
             repoId = "Phitran21/AdaptivePhotoNet-6M-ONNX",
             downloadUrl = "https://huggingface.co/Phitran21/AdaptivePhotoNet-6M-ONNX/resolve/main/adaptive_photo_mobile_int8_qdq.onnx",
             sha256 = "ebfd37c2e672e06782be31b80f4eec73f3a4772bcae5d435c208cb297d82a95d",
             sizeBytes = 6_640_886L,
             roleSummary = "Analisa miniatura 224x224 e prevê 21 ajustes fotográficos para aplicação determinística em resolução nativa. Licença do projeto: Apache-2.0.",
-            isEssential = false,
+            isEssential = true,
             format = NeuralModelFormat.ONNX,
         ),
         NeuralModelSpec(
@@ -57,13 +66,14 @@ object NousModelCatalog {
         ),
         NeuralModelSpec(
             id = NeuralModelId.VDSR_DETAIL_FP16,
-            title = "VDSR Micro-Nitidez FP16",
-            repoId = "mlboydaisuke/vdsr-litert",
-            downloadUrl = "https://huggingface.co/mlboydaisuke/vdsr-litert/resolve/main/vdsr_256_fp16.tflite",
-            sha256 = "a80acd9b89919c1ac6e7a72121fe42288f6072de8e5fd40bbadfdd7dfc2ad7ae",
-            sizeBytes = 1_354_192L,
-            roleSummary = "Refinamento neural residual de luminância (Y) sem alterar textura facial ou cores.",
+            title = "Síntese de Textura PurePhoto 4x ONNX",
+            repoId = "nous-camera/purephoto-span-4x-onnx",
+            downloadUrl = "https://huggingface.co/nous-camera/purephoto-span-4x-onnx/resolve/main/purephoto_span_4x.onnx",
+            sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
+            sizeBytes = 0L,
+            roleSummary = "Modelo ONNX de síntese de textura para recuperação de detalhes finos em resolução nativa. Substitui VDSR. Hash e tamanho ainda não medidos (placeholders).",
             isEssential = true,
+            format = NeuralModelFormat.ONNX,
         ),
         NeuralModelSpec(
             id = NeuralModelId.U2NET_MATTING_FP16,
@@ -73,20 +83,73 @@ object NousModelCatalog {
             sha256 = "dd338f190a538ca3de9792b20b7617038cd56f8e440f38ff25da5554f32b9df2",
             sizeBytes = 88_230_272L,
             roleSummary = "Máscara alfa contínua de corpo e cabelo para separar sujeito e fundo sem halos.",
-            isEssential = false,
+            isEssential = true,
+        ),
+        // Novos modelos da pipeline unificada (PH-02)
+        NeuralModelSpec(
+            id = NeuralModelId.IAT_EXPOSURE,
+            title = "IAT Exposição ONNX",
+            repoId = "nous-camera/iat-exposure-onnx",
+            downloadUrl = "https://huggingface.co/nous-camera/iat-exposure-onnx/resolve/main/iat_exposure.onnx",
+            sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
+            sizeBytes = 0L,
+            roleSummary = "Modelo IAT para correção automática de exposição em baixa resolução, aplicado via curvas tonais na resolução nativa. Hash e tamanho ainda não medidos (placeholders).",
+            isEssential = true,
+            format = NeuralModelFormat.ONNX,
+        ),
+        NeuralModelSpec(
+            id = NeuralModelId.ADAPTIVE_3DLUT,
+            title = "LUT 3D Adaptativa por Imagem ONNX",
+            repoId = "nous-camera/adaptive-3dlut-onnx",
+            downloadUrl = "https://huggingface.co/nous-camera/adaptive-3dlut-onnx/resolve/main/adaptive_3dlut.onnx",
+            sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
+            sizeBytes = 0L,
+            roleSummary = "LUT 3D gerada adaptativamente por imagem para mapeamento de cores local. Hash e tamanho ainda não medidos (placeholders).",
+            isEssential = true,
+            format = NeuralModelFormat.ONNX,
+        ),
+        NeuralModelSpec(
+            id = NeuralModelId.DEPTH_ANYTHING_V2_SMALL,
+            title = "Depth Anything V2 Pequeno ONNX",
+            repoId = "nous-camera/depth-anything-v2-small-onnx",
+            downloadUrl = "https://huggingface.co/nous-camera/depth-anything-v2-small-onnx/resolve/main/depth_anything_v2_small.onnx",
+            sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
+            sizeBytes = 0L,
+            roleSummary = "Estimativa de profundidade monocular leve para máscara de cena e ajuste seletivo de profundidade. Hash e tamanho ainda não medidos (placeholders).",
+            isEssential = true,
+            format = NeuralModelFormat.ONNX,
+        ),
+        NeuralModelSpec(
+            id = NeuralModelId.CODEFORMER_FP16,
+            title = "CodeFormer FP16 TFLite",
+            repoId = "nous-camera/codeformer-fp16-tflite",
+            downloadUrl = "https://huggingface.co/nous-camera/codeformer-fp16-tflite/resolve/main/codeformer_fp16.tflite",
+            sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
+            sizeBytes = 0L,
+            roleSummary = "Restauração facial leve para preservação de identidade e textura de pele. Hash e tamanho ainda não medidos (placeholders).",
+            isEssential = true,
+            format = NeuralModelFormat.TFLITE,
+        ),
+        NeuralModelSpec(
+            id = NeuralModelId.MOBILEFACENET_INT8,
+            title = "MobileFaceNet INT8 TFLite",
+            repoId = "nous-camera/mobilefacenet-int8-tflite",
+            downloadUrl = "https://huggingface.co/nous-camera/mobilefacenet-int8-tflite/resolve/main/mobilefacenet_int8.tflite",
+            sha256 = "0000000000000000000000000000000000000000000000000000000000000000",
+            sizeBytes = 0L,
+            roleSummary = "Identidade facial leve para gate de proteção de retrato no QualityGate. Hash e tamanho ainda não medidos (placeholders).",
+            isEssential = true,
+            format = NeuralModelFormat.TFLITE,
         ),
     )
-
     fun specFor(id: NeuralModelId): NeuralModelSpec =
         entries.first { it.id == id }
 }
-
 /**
- * Estado local de instalação e integridade de cada arquivo .tflite no armazenamento interno.
+ * Estado local de instalação e integridade de cada arquivo de modelo no armazenamento interno.
  */
 sealed interface ModelInstallState {
     data object NotInstalled : ModelInstallState
-
     data class Downloading(
         val downloadedBytes: Long,
         val totalBytes: Long,
@@ -98,17 +161,14 @@ sealed interface ModelInstallState {
                 0f
             }
     }
-
     data class Installed(
         val localPath: String,
         val sizeBytes: Long,
     ) : ModelInstallState
-
     data class Failed(
         val message: String,
     ) : ModelInstallState
 }
-
 data class NeuralModelItemState(
     val spec: NeuralModelSpec,
     val state: ModelInstallState,

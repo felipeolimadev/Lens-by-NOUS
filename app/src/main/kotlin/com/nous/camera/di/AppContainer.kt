@@ -29,6 +29,12 @@ import com.nous.camera.engine.router.DefaultEnhancementRouter
 import com.nous.camera.engine.router.AdaptivePhotoNetRunner
 import com.nous.camera.engine.router.LiteRtVdsrDetailRunner
 import com.nous.camera.engine.router.LiteRtZeroDceRunner
+import com.nous.camera.engine.router.OnnxAdaptive3dLutRunner
+import com.nous.camera.engine.router.OnnxCodeFormerRunner
+import com.nous.camera.engine.router.OnnxDepthEstimatorRunner
+import com.nous.camera.engine.router.OnnxFaceIdentityValidator
+import com.nous.camera.engine.router.OnnxIatExposureRunner
+import com.nous.camera.engine.router.OnnxTextureSynthesisRunner
 import com.nous.camera.feature.camera.CameraViewModel
 import com.nous.camera.feature.reveal.RevealViewModel
 import com.nous.camera.feature.roll.RollViewModel
@@ -73,6 +79,12 @@ class AppContainer(context: Context) {
                     NeuralModelId.ZERO_DCE_FP16 -> zeroDceRunner.invalidateLoadedModel()
                     NeuralModelId.VDSR_DETAIL_FP16 -> vdsrRunner.invalidateLoadedModel()
                     NeuralModelId.U2NET_MATTING_FP16 -> subjectSegmenter.invalidateLoadedModel()
+                    NeuralModelId.IAT_EXPOSURE -> onnxIatExposureRunner.invalidateLoadedModel()
+                    NeuralModelId.ADAPTIVE_3DLUT -> onnxAdaptive3dLutRunner.invalidateLoadedModel()
+                    NeuralModelId.DEPTH_ANYTHING_V2_SMALL -> onnxDepthEstimatorRunner.invalidateLoadedModel()
+                    NeuralModelId.CODEFORMER_FP16 -> onnxCodeFormerRunner.invalidateLoadedModel()
+                    NeuralModelId.MOBILEFACENET_INT8 -> onnxFaceIdentityValidator.invalidateLoadedModel()
+                    else -> {}
                 }
             },
         )
@@ -129,15 +141,69 @@ class AppContainer(context: Context) {
         )
     }
 
+    val onnxIatExposureRunner: OnnxIatExposureRunner by lazy {
+        OnnxIatExposureRunner(
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.IAT_EXPOSURE)
+            },
+        )
+    }
+
+    val onnxAdaptive3dLutRunner: OnnxAdaptive3dLutRunner by lazy {
+        OnnxAdaptive3dLutRunner(
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.ADAPTIVE_3DLUT)
+            },
+        )
+    }
+
+    val onnxTextureSynthesisRunner: OnnxTextureSynthesisRunner by lazy {
+        OnnxTextureSynthesisRunner(
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.VDSR_DETAIL_FP16)
+            },
+        )
+    }
+
+    val onnxCodeFormerRunner: OnnxCodeFormerRunner by lazy {
+        OnnxCodeFormerRunner(
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.CODEFORMER_FP16)
+            },
+        )
+    }
+
+    val onnxDepthEstimatorRunner: OnnxDepthEstimatorRunner by lazy {
+        OnnxDepthEstimatorRunner(
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.DEPTH_ANYTHING_V2_SMALL)
+            },
+        )
+    }
+
+    val onnxFaceIdentityValidator: OnnxFaceIdentityValidator by lazy {
+        OnnxFaceIdentityValidator(
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.MOBILEFACENET_INT8)
+            },
+        )
+    }
+
     val enhancementRouter: EnhancementRouter by lazy {
         DefaultEnhancementRouter(
             zeroDceRunner = zeroDceRunner,
             vdsrRunner = vdsrRunner,
+            onnxIatExposureRunner = onnxIatExposureRunner,
+            onnxAdaptive3dLutRunner = onnxAdaptive3dLutRunner,
+            onnxTextureSynthesisRunner = onnxTextureSynthesisRunner,
+            onnxCodeFormerRunner = onnxCodeFormerRunner,
+            onnxDepthEstimatorRunner = onnxDepthEstimatorRunner,
+            onnxFaceIdentityValidator = onnxFaceIdentityValidator,
         )
     }
 
     val qualityValidator: QualityValidator by lazy {
-        DefaultQualityValidator()
+        DefaultQualityValidator(onnxFaceIdentityValidator = onnxFaceIdentityValidator)
     }
 
     val orchestrator: PhotoEnhancementOrchestrator by lazy {

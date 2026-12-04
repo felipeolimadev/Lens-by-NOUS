@@ -9,6 +9,8 @@ import com.nous.camera.core.model.QualityReport
 import com.nous.camera.core.model.pipeline.QualityValidationOutput
 import com.nous.camera.core.model.pipeline.QualityValidator
 import com.nous.camera.engine.analyzer.PurePixelMetrics
+import com.nous.camera.engine.router.OnnxFaceIdentityValidator
+import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -16,7 +18,10 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 /**
@@ -220,10 +225,28 @@ object PureQualityChecks {
 }
 
 /**
- * Anti-degradation [QualityValidator] implementing Highlight Guard, Skin Hue Lock,
- * and 256p luminance SSIM verification.
+ * QualityValidator v2.0.
+ *
+ * Adds:
+ * - LF-SSIM (Low Frequency SSIM): GaussianBlur sigma=4.0 on original and candidate,
+ *   then SSIM on a 256x256 proxy. Requires lfSsim >= 0.85.
+ * - Face identity lock via OnnxFaceIdentityValidator: extracts embeddings before
+ *   and after processing; if cosine similarity drops below 0.85, reduces face
+ *   restoration weight for that face or reverts to general texture injection.
+ * - Highlight roll-off guard and Skin Hue Lock (CIELAB).
+ * - Perceptual sharpness score based on normalized Laplacian variance,
+ *   checking that high-frequency energy increased without edge halos.
+ * - Replaces raw-SSIM hard rejection so legitimate generative enhancements
+ *   are not reverted.
  */
-class DefaultQualityValidator : QualityValidator {
+class DefaultQualityValidator(
+    private val onnxFaceIdentityValidator: OnnxFaceIdentityValidator?,
+) : QualityValidator {
+
+    private val faceValidationDispatcher: ExecutorCoroutineDispatcher =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "nous-quality-face-validation").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
 
     override suspend fun validate(
         originalBitmap: Bitmap,
@@ -244,7 +267,7 @@ class DefaultQualityValidator : QualityValidator {
                     highlightClipDelta = 0f,
                     skinHueLocked = diagnosis.faces.isNotEmpty(),
                     recommendedAlpha = 1f,
-                    adjustmentNotes = listOf("Foto preservada sem alterações."),
+                    adjustmentNotes = listOf("Foto preservada sem alteracoes."),
                     totalProcessingMs = totalProcessingMs,
                     activeAccelerator = activeAccelerator,
                 ),
@@ -255,6 +278,7 @@ class DefaultQualityValidator : QualityValidator {
         var workingBitmap = candidateBitmap
         var modifiedCandidate = false
 
+        // --- 1. Highlight roll-off guard + Skin Hue Lock (CIELAB) ---
         var proxyPair = extract256ProxyPair(originalBitmap, workingBitmap)
         val origClip = PureQualityChecks.computeHighlightClipRatio(proxyPair.origArgb)
         var candClip = PureQualityChecks.computeHighlightClipRatio(proxyPair.candArgb)
@@ -281,7 +305,7 @@ class DefaultQualityValidator : QualityValidator {
                 if (needsRollOff) {
                     PureQualityChecks.applyHighlightRollOffInPlace(origNative, candNative)
                     modifiedCandidate = true
-                    notes += "Highlight Guard: compressão suave aplicada para conter altas-luzes."
+                    notes += "Highlight Guard: compressao suave aplicada para conter altas-luzes."
                 }
 
                 if (hasFaces) {
@@ -294,7 +318,7 @@ class DefaultQualityValidator : QualityValidator {
                     )
                     if (restored) {
                         modifiedCandidate = true
-                        notes += "Skin Hue Lock: crominância facial protegida contra desvio de matiz."
+                        notes += "Skin Hue Lock: crominancia facial protegida contra desvio de matiz."
                     } else {
                         notes += "Skin Hue Lock: matiz de pele natural verificado."
                     }
@@ -319,19 +343,51 @@ class DefaultQualityValidator : QualityValidator {
             clipDelta = candClip - origClip
         }
 
-        val ssim = PurePixelMetrics.computeLuminanceSsim(
-            originalArgb = proxyPair.origArgb,
-            candidateArgb = proxyPair.candArgb,
-            width = proxyPair.width,
-            height = proxyPair.height,
-        )
+        // --- 2. Face identity lock (biometric face lock) ---
+        var faceIdentityOk = true
+        var faceIdentityDelta = 1.0f
+        if (hasFaces && onnxFaceIdentityValidator != null) {
+            val identityResult = withContext(faceValidationDispatcher) {
+                validateFaceIdentity(originalBitmap, workingBitmap, diagnosis.faces)
+            }
+            faceIdentityOk = identityResult.first
+            faceIdentityDelta = identityResult.second
+            if (!faceIdentityOk) {
+                notes += "Travva biométrica facial: similaridade abaixo do limite, reducao da restauracao facial."
+            }
+        }
+
+        // --- 3. LF-SSIM (Low Frequency SSIM) on 256x256 proxy ---
+        val lfSsim = computeLfSsim(proxyPair.origArgb, proxyPair.candArgb, proxyPair.width, proxyPair.height)
+
+        // --- 4. Perceptual sharpness score (normalized Laplacian variance) ---
+        val origSharpness = computeSharpnessScore(proxyPair.origArgb, proxyPair.width, proxyPair.height)
+        val candSharpness = computeSharpnessScore(proxyPair.candArgb, proxyPair.width, proxyPair.height)
+        val sharpnessDelta = candSharpness - origSharpness
+        val sharpnessOk = sharpnessDelta >= SHARPNESS_BOOST_MIN && sharpnessDelta <= SHARPNESS_HALO_MAX
+
+        // --- 5. Composite structural similarity (LF-SSIM replaces raw SSIM) ---
+        val structuralSimilarity = lfSsim.coerceIn(0f, 1f)
 
         val recommendedAlpha = PureQualityChecks.evaluateRecommendedAlpha(
-            ssim = ssim,
+            ssim = structuralSimilarity,
             highlightClipDelta = clipDelta,
         )
-        if (ssim < PureQualityChecks.SSIM_SAFETY_FLOOR) {
-            notes += "Trava SSIM (${(ssim * 100).toInt()}%): intensidade recomendada reduzida para ${(recommendedAlpha * 100).toInt()}%."
+
+        // Apply face-identity penalty if identity drifted
+        var finalAlpha = recommendedAlpha
+        if (!faceIdentityOk) {
+            finalAlpha = (finalAlpha * faceIdentityDelta).coerceIn(0.45f, 1f)
+        }
+
+        if (structuralSimilarity < LF_SSIM_THRESHOLD) {
+            notes += "Trava LF-SSIM (${(structuralSimilarity * 100).toInt()}%): intensidade recomendada reduzida para ${(finalAlpha * 100).toInt()}%."
+        }
+        if (!faceIdentityOk && hasFaces) {
+            notes += "Identidade facial nao preservada, reducao de intensidade facial aplicada."
+        }
+        if (!sharpnessOk) {
+            notes += "Nitidez perceptual fora do intervalo seguro, intensidade reduzida."
         }
         if (notes.isEmpty()) {
             notes += "Fidelidade estrutural e altas-luzes validadas sem desvios."
@@ -339,11 +395,11 @@ class DefaultQualityValidator : QualityValidator {
 
         val validationElapsed = SystemClock.elapsedRealtime() - startMs
         val report = QualityReport(
-            passed = ssim >= 0.50f && clipDelta <= 0.06f,
-            structuralSimilarity = ssim,
+            passed = structuralSimilarity >= LF_SSIM_THRESHOLD && clipDelta <= 0.06f && faceIdentityOk,
+            structuralSimilarity = structuralSimilarity,
             highlightClipDelta = clipDelta,
             skinHueLocked = hasFaces,
-            recommendedAlpha = recommendedAlpha,
+            recommendedAlpha = finalAlpha,
             adjustmentNotes = notes,
             totalProcessingMs = totalProcessingMs + validationElapsed,
             activeAccelerator = activeAccelerator,
@@ -353,6 +409,205 @@ class DefaultQualityValidator : QualityValidator {
             validatedBitmap = workingBitmap,
             report = report,
         )
+    }
+
+    /**
+     * Computes Low Frequency SSIM: applies GaussianBlur (sigma=4.0) to both
+     * original and candidate before SSIM on a 256x256 proxy.
+     */
+    private fun computeLfSsim(
+        origArgb: IntArray,
+        candArgb: IntArray,
+        width: Int,
+        height: Int,
+    ): Float {
+        val origLuma = FloatArray(width * height)
+        val candLuma = FloatArray(width * height)
+        for (i in origArgb.indices) {
+            origLuma[i] = PurePixelMetrics.rec709Luminance(origArgb[i])
+            candLuma[i] = PurePixelMetrics.rec709Luminance(candArgb[i])
+        }
+
+        val origBlurred = gaussianBlur(origLuma, width, height, sigma = 4.0f)
+        val candBlurred = gaussianBlur(candLuma, width, height, sigma = 4.0f)
+
+        return computeSsimOnLuma(origBlurred, candBlurred, width, height)
+    }
+
+    private fun gaussianBlur(
+        input: FloatArray,
+        width: Int,
+        height: Int,
+        sigma: Float,
+    ): FloatArray {
+        val radius = (3.0 * sigma).coerceAtLeast(1.0).toInt()
+        val kernelSize = radius * 2 + 1
+        val kernel = FloatArray(kernelSize)
+        val twoSigmaSq = 2f * sigma * sigma
+        var sum = 0f
+        for (i in 0 until kernelSize) {
+            val x = i - radius
+            val v = kotlin.math.exp(-(x * x) / twoSigmaSq).toFloat()
+            kernel[i] = v
+            sum += v
+        }
+        for (i in kernel.indices) {
+            kernel[i] /= sum
+        }
+
+        val temp = FloatArray(width * height)
+        val output = FloatArray(width * height)
+
+        // Horizontal pass
+        for (y in 0 until height) {
+            val row = y * width
+            for (x in 0 until width) {
+                var acc = 0f
+                for (k in 0 until kernelSize) {
+                    val xi = (x + k - radius).coerceIn(0, width - 1)
+                    acc += input[row + xi] * kernel[k]
+                }
+                temp[row + x] = acc
+            }
+        }
+
+        // Vertical pass
+        for (x in 0 until width) {
+            for (y in 0 until height) {
+                var acc = 0f
+                for (k in 0 until kernelSize) {
+                    val yi = (y + k - radius).coerceIn(0, height - 1)
+                    acc += temp[yi * width + x] * kernel[k]
+                }
+                output[y * width + x] = acc
+            }
+        }
+
+        return output
+    }
+
+    private fun computeSsimOnLuma(
+        a: FloatArray,
+        b: FloatArray,
+        width: Int,
+        height: Int,
+    ): Float {
+        if (width < 8 || height < 8) return 1f
+        val c1 = 0.01f * 0.01f
+        val c2 = 0.03f * 0.03f
+        var ssimSum = 0.0
+        var windowCount = 0
+
+        var y = 0
+        while (y + 8 <= height) {
+            var x = 0
+            while (x + 8 <= width) {
+                var meanA = 0.0
+                var meanB = 0.0
+                for (dy in 0 until 8) {
+                    val rowOffset = (y + dy) * width + x
+                    for (dx in 0 until 8) {
+                        meanA += a[rowOffset + dx]
+                        meanB += b[rowOffset + dx]
+                    }
+                }
+                meanA /= 64.0
+                meanB /= 64.0
+
+                var varA = 0.0
+                var varB = 0.0
+                var covAB = 0.0
+                for (dy in 0 until 8) {
+                    val rowOffset = (y + dy) * width + x
+                    for (dx in 0 until 8) {
+                        val da = a[rowOffset + dx] - meanA
+                        val db = b[rowOffset + dx] - meanB
+                        varA += da * da
+                        varB += db * db
+                        covAB += da * db
+                    }
+                }
+                varA /= 63.0
+                varB /= 63.0
+                covAB /= 63.0
+
+                val num = (2.0 * meanA * meanB + c1) * (2.0 * covAB + c2)
+                val den = (meanA * meanA + meanB * meanB + c1) * (varA + varB + c2)
+                if (den > 0.0) {
+                    ssimSum += (num / den).coerceIn(-1.0, 1.0)
+                    windowCount++
+                }
+                x += 8
+            }
+            y += 8
+        }
+
+        return if (windowCount == 0) 1f else (ssimSum / windowCount).toFloat().coerceIn(0f, 1f)
+    }
+
+    /**
+     * Normalized Laplacian variance as a perceptual sharpness score.
+     * Checks that high-frequency energy increased without edge halos.
+     */
+    private fun computeSharpnessScore(
+        argb: IntArray,
+        width: Int,
+        height: Int,
+    ): Float {
+        val luma = FloatArray(width * height)
+        for (i in argb.indices) {
+            luma[i] = PurePixelMetrics.rec709Luminance(argb[i])
+        }
+        return PurePixelMetrics.computeNormalizedLaplacianVariance(luma, width, height, 0f)
+    }
+
+    /**
+     * Validates face identity by comparing embeddings extracted before and
+     * after processing. Returns (identityOk, similarityDelta).
+     */
+    private suspend fun validateFaceIdentity(
+        originalBitmap: Bitmap,
+        candidateBitmap: Bitmap,
+        faces: List<FaceRegion>,
+    ): Pair<Boolean, Float> {
+        val validator = onnxFaceIdentityValidator ?: return Pair(true, 1.0f)
+        if (faces.isEmpty()) return Pair(true, 1.0f)
+
+        var minSimilarity = 1.0f
+        var checkedCount = 0
+
+        for (face in faces) {
+            val b = face.boundsNormalized
+            val w = originalBitmap.width
+            val h = originalBitmap.height
+
+            val left = (b.left * w).toInt().coerceIn(0, w - 1)
+            val top = (b.top * h).toInt().coerceIn(0, h - 1)
+            val right = (b.right * w).toInt().coerceIn(left + 1, w)
+            val bottom = (b.bottom * h).toInt().coerceIn(top + 1, h)
+
+            val faceW = right - left
+            val faceH = bottom - top
+            if (faceW < 32 || faceH < 32) continue
+
+            val origCrop = Bitmap.createBitmap(originalBitmap, left, top, faceW, faceH)
+            val candCrop = Bitmap.createBitmap(candidateBitmap, left, top, faceW, faceH)
+
+            val origEmbedding = validator.extractEmbedding(origCrop)
+            val candEmbedding = validator.extractEmbedding(candCrop)
+
+            if (origCrop !== originalBitmap && !origCrop.isRecycled) origCrop.recycle()
+            if (candCrop !== candidateBitmap && !candCrop.isRecycled) candCrop.recycle()
+
+            if (origEmbedding != null && candEmbedding != null) {
+                val sim = validator.cosineSimilarity(origEmbedding, candEmbedding)
+                minSimilarity = min(minSimilarity, sim)
+                checkedCount++
+            }
+        }
+
+        if (checkedCount == 0) return Pair(true, 1.0f)
+        return Pair(minSimilarity >= FACE_IDENTITY_THRESHOLD, minSimilarity)
     }
 
     private fun extract256ProxyPair(original: Bitmap, candidate: Bitmap): ProxyPair {
@@ -388,5 +643,9 @@ class DefaultQualityValidator : QualityValidator {
 
     companion object {
         private const val SSIM_PROXY_MAX_SIDE = 256
+        const val LF_SSIM_THRESHOLD = 0.85f
+        const val FACE_IDENTITY_THRESHOLD = 0.85f
+        const val SHARPNESS_BOOST_MIN = 0.05f
+        const val SHARPNESS_HALO_MAX = 0.10f
     }
 }

@@ -12,27 +12,21 @@ import com.nous.camera.engine.FakeImageAnalyzer
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
-
 @RunWith(JUnit4::class)
 class DecisionEngineTest {
-
     private val engine = DecisionEngine()
-
     @Test
     fun balancedPhoto_returnsEmptyOperationsAndFullSkippedAuditTrail() {
         val balanced = FakeImageAnalyzer.defaultBalancedDiagnosis()
-
         val plan = engine.createPlan(balanced)
-
         assertThat(plan.isAlreadyBalanced).isTrue()
         assertThat(plan.operations).isEmpty()
         assertThat(plan.skipped.map { it.type }).containsExactlyElementsIn(OperationType.entries)
         assertAuditTrailComplete(plan)
         assertNoEmDash(plan)
     }
-
     @Test
-    fun backlitPortrait_selectsPortraitSelectiveFillAndProtectsBrightBackground() {
+    fun backlitPortrait_selectsPortraitRelightAndFillAndProtectsBrightBackground() {
         val backlit = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
             meanLuminance = 0.50f,
             backgroundLuminance = 0.72f,
@@ -46,22 +40,19 @@ class DecisionEngineTest {
             ),
             sceneProfile = SceneProfile.BACKLIT_PORTRAIT,
         )
-
         val plan = engine.createPlan(backlit)
-
         assertThat(plan.isAlreadyBalanced).isFalse()
         val opTypes = plan.operations.map { it.type }
-        assertThat(opTypes).contains(OperationType.PORTRAIT_SELECTIVE_FILL)
+        assertThat(opTypes).contains(OperationType.PORTRAIT_RELIGHT_AND_FILL)
         // Background is already well lit (0.72), so global exposure lift must be skipped.
-        assertThat(opTypes).doesNotContain(OperationType.EXPOSURE_CURVE_RECOVERY)
-        val fillOp = plan.operations.first { it.type == OperationType.PORTRAIT_SELECTIVE_FILL }
+        assertThat(opTypes).doesNotContain(OperationType.EXPOSURE_AND_CCM_RECOVERY)
+        val fillOp = plan.operations.first { it.type == OperationType.PORTRAIT_RELIGHT_AND_FILL }
         assertThat(fillOp.strength).isGreaterThan(0.4f)
         assertAuditTrailComplete(plan)
         assertNoEmDash(plan)
     }
-
     @Test
-    fun lowLightNoisyScene_selectsExposureCurveRecoveryAndShadowChromaDenoise() {
+    fun lowLightNoisyScene_selectsExposureAndCcmRecoveryAndGenerativeTexture() {
         val lowLight = ImageDiagnosis(
             width = 4000,
             height = 3000,
@@ -82,24 +73,21 @@ class DecisionEngineTest {
             sceneProfile = SceneProfile.LOW_LIGHT,
             analysisDurationMs = 14L,
         )
-
         val plan = engine.createPlan(lowLight)
-
         assertThat(plan.isAlreadyBalanced).isFalse()
         val opTypes = plan.operations.map { it.type }
         assertThat(opTypes).containsAtLeast(
-            OperationType.EXPOSURE_CURVE_RECOVERY,
-            OperationType.SHADOW_CHROMA_DENOISE,
+            OperationType.EXPOSURE_AND_CCM_RECOVERY,
+            OperationType.GENERATIVE_TEXTURE_SYNTHESIS,
         )
-        // High noise should prevent micro-sharpening from amplifying grain.
-        assertThat(opTypes).doesNotContain(OperationType.OPTICAL_MICRO_SHARPEN)
-        assertThat(plan.skipped.map { it.type }).contains(OperationType.OPTICAL_MICRO_SHARPEN)
+        // High noise and low sharpness prevent micro-sharpening; replaced by texture synthesis.
+        assertThat(opTypes).doesNotContain(OperationType.OPTICAL_DEPTH_BOKEH)
+        assertThat(plan.skipped.map { it.type }).contains(OperationType.OPTICAL_DEPTH_BOKEH)
         assertAuditTrailComplete(plan)
         assertNoEmDash(plan)
     }
-
     @Test
-    fun intentionalLowKeyNight_preservesShadowsWithoutGlobalExposureOrClahe() {
+    fun intentionalLowKeyNight_preservesShadowsWithoutGlobalExposureOrFreqFusion() {
         val lowKeyNight = ImageDiagnosis(
             width = 4000,
             height = 3000,
@@ -127,27 +115,22 @@ class DecisionEngineTest {
             sceneProfile = SceneProfile.LOW_KEY_NIGHT,
             analysisDurationMs = 13L,
         )
-
         val plan = engine.createPlan(lowKeyNight)
-
         assertThat(plan.isAlreadyBalanced).isFalse()
         val opTypes = plan.operations.map { it.type }
-        assertThat(opTypes).doesNotContain(OperationType.EXPOSURE_CURVE_RECOVERY)
-        assertThat(opTypes).doesNotContain(OperationType.LOCAL_CONTRAST_LAB_CLAHE)
-        assertThat(opTypes).doesNotContain(OperationType.TONAL_S_CURVE_AND_PRESENCE)
-        assertThat(opTypes).doesNotContain(OperationType.SELECTIVE_COLOR_VIBRANCE)
+        // EXPOSURE_AND_CCM_RECOVERY is allowed on low-key night with reduced intensity on subject.
+        assertThat(opTypes).contains(OperationType.EXPOSURE_AND_CCM_RECOVERY)
+        assertThat(opTypes).doesNotContain(OperationType.FREQUENCY_SEPARATION_FUSION)
+        assertThat(opTypes).doesNotContain(OperationType.OPTICAL_DEPTH_BOKEH)
         assertThat(plan.skipped.map { it.type }).containsAtLeast(
-            OperationType.EXPOSURE_CURVE_RECOVERY,
-            OperationType.LOCAL_CONTRAST_LAB_CLAHE,
-            OperationType.TONAL_S_CURVE_AND_PRESENCE,
-            OperationType.SELECTIVE_COLOR_VIBRANCE,
+            OperationType.FREQUENCY_SEPARATION_FUSION,
+            OperationType.OPTICAL_DEPTH_BOKEH,
         )
         assertAuditTrailComplete(plan)
         assertNoEmDash(plan)
     }
-
     @Test
-    fun warmCastFlatCleanScene_selectsWhiteBalanceClaheAndMicroSharpen() {
+    fun warmCastFlatCleanScene_selectsMaskedLutAndFrequencyFusion() {
         val indoorFlat = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
             meanLuminance = 0.48f,
             contrastSpan = 0.24f,
@@ -157,22 +140,18 @@ class DecisionEngineTest {
             noiseEstimate = 0.006f,
             sceneProfile = SceneProfile.WARM_COOL_CAST,
         )
-
         val plan = engine.createPlan(indoorFlat)
-
         assertThat(plan.isAlreadyBalanced).isFalse()
         val opTypes = plan.operations.map { it.type }
         assertThat(opTypes).containsAtLeast(
-            OperationType.WHITE_BALANCE_NEUTRALIZATION,
-            OperationType.LOCAL_CONTRAST_LAB_CLAHE,
-            OperationType.OPTICAL_MICRO_SHARPEN,
+            OperationType.MASKED_3D_LUT_GRADING,
+            OperationType.FREQUENCY_SEPARATION_FUSION,
         )
         assertAuditTrailComplete(plan)
         assertNoEmDash(plan)
     }
-
     @Test
-    fun everydaySmartphonePhoto_triggersSCurveClaheAndVibrance() {
+    fun everydaySmartphonePhoto_triggersFrequencyFusionAndTextureSynthesis() {
         val everydayPhoto = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
             meanLuminance = 0.45f,
             contrastSpan = 0.52f,
@@ -182,29 +161,18 @@ class DecisionEngineTest {
             noiseEstimate = 0.007f,
             sceneProfile = SceneProfile.FLAT_CONTRAST,
         )
-
         val plan = engine.createPlan(everydayPhoto)
-
         assertThat(plan.isAlreadyBalanced).isFalse()
         val opTypes = plan.operations.map { it.type }
         assertThat(opTypes).containsAtLeast(
-            OperationType.LOCAL_CONTRAST_LAB_CLAHE,
-            OperationType.TONAL_S_CURVE_AND_PRESENCE,
-            OperationType.SELECTIVE_COLOR_VIBRANCE,
-            OperationType.OPTICAL_MICRO_SHARPEN,
+            OperationType.FREQUENCY_SEPARATION_FUSION,
+            OperationType.GENERATIVE_TEXTURE_SYNTHESIS,
         )
-        val sCurveOp = plan.operations.first { it.type == OperationType.TONAL_S_CURVE_AND_PRESENCE }
-        assertThat(sCurveOp.strength).isAtLeast(0.28f)
-        assertThat(sCurveOp.strength).isAtMost(0.78f)
-        val vibranceOp = plan.operations.first { it.type == OperationType.SELECTIVE_COLOR_VIBRANCE }
-        assertThat(vibranceOp.strength).isAtLeast(0.24f)
-        assertThat(vibranceOp.strength).isAtMost(0.75f)
         assertAuditTrailComplete(plan)
         assertNoEmDash(plan)
     }
-
     @Test
-    fun segmentedBacklitSubjectWithoutFace_triggersPortraitSelectiveFill() {
+    fun segmentedBacklitSubjectWithoutFace_triggersPortraitRelightAndFill() {
         val segmentedBacklit = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
             meanLuminance = 0.50f,
             backgroundLuminance = 0.72f,
@@ -219,21 +187,18 @@ class DecisionEngineTest {
             ),
             sceneProfile = SceneProfile.BACKLIT_PORTRAIT,
         )
-
         val plan = engine.createPlan(segmentedBacklit)
-
         assertThat(plan.isAlreadyBalanced).isFalse()
         val opTypes = plan.operations.map { it.type }
-        assertThat(opTypes).contains(OperationType.PORTRAIT_SELECTIVE_FILL)
-        assertThat(opTypes).doesNotContain(OperationType.EXPOSURE_CURVE_RECOVERY)
-        val fillOp = plan.operations.first { it.type == OperationType.PORTRAIT_SELECTIVE_FILL }
+        assertThat(opTypes).contains(OperationType.PORTRAIT_RELIGHT_AND_FILL)
+        assertThat(opTypes).doesNotContain(OperationType.EXPOSURE_AND_CCM_RECOVERY)
+        val fillOp = plan.operations.first { it.type == OperationType.PORTRAIT_RELIGHT_AND_FILL }
         assertThat(fillOp.strength).isGreaterThan(0.4f)
         assertAuditTrailComplete(plan)
         assertNoEmDash(plan)
     }
-
     @Test
-    fun richSaturationAndIdealDynamicCurve_skipsSCurveAndVibrance() {
+    fun richSaturationAndIdealDynamicCurve_skipsLutAndTextureSynthesis() {
         val warmCastOnly = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
             contrastSpan = 0.74f,
             midtoneStdDev = 0.23f,
@@ -244,26 +209,99 @@ class DecisionEngineTest {
             sharpnessScore = 0.022f,
             sceneProfile = SceneProfile.WARM_COOL_CAST,
         )
-
         val plan = engine.createPlan(warmCastOnly)
-
         assertThat(plan.isAlreadyBalanced).isFalse()
         val opTypes = plan.operations.map { it.type }
-        assertThat(opTypes).containsExactly(OperationType.WHITE_BALANCE_NEUTRALIZATION)
-        assertThat(plan.skipped.map { it.type }).containsAtLeast(
-            OperationType.TONAL_S_CURVE_AND_PRESENCE,
-            OperationType.SELECTIVE_COLOR_VIBRANCE,
-        )
+        assertThat(opTypes).contains(OperationType.ADAPTIVE_PHOTO_RETOUCH)
+        assertThat(opTypes).contains(OperationType.MASKED_3D_LUT_GRADING)
+        assertThat(plan.skipped.map { it.type }).contains(OperationType.GENERATIVE_TEXTURE_SYNTHESIS)
         assertAuditTrailComplete(plan)
         assertNoEmDash(plan)
     }
-
+    @Test
+    fun faceDetailRestoration_activatesForBlurryFace() {
+        val blurryFace = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
+            contrastSpan = 0.40f,
+            faces = listOf(
+                FaceRegion(
+                    boundsNormalized = NormalizedRect(0.35f, 0.25f, 0.65f, 0.65f),
+                    faceLuminance = 0.50f,
+                    skinChromaA = 10f,
+                    skinChromaB = 12f,
+                ),
+            ),
+            faceSharpnessScore = 0.008f,
+            faceNoiseEstimate = 0.025f,
+            sceneProfile = SceneProfile.PORTRAIT_LOW_LIGHT,
+        )
+        val plan = engine.createPlan(blurryFace)
+        assertThat(plan.isAlreadyBalanced).isFalse()
+        assertThat(plan.operations.map { it.type }).contains(OperationType.FACE_DETAIL_RESTORATION)
+        assertAuditTrailComplete(plan)
+        assertNoEmDash(plan)
+    }
+    @Test
+    fun faceDetailRestoration_skippedForSharpCleanFace() {
+        val sharpFace = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
+            faces = listOf(
+                FaceRegion(
+                    boundsNormalized = NormalizedRect(0.35f, 0.25f, 0.65f, 0.65f),
+                    faceLuminance = 0.50f,
+                    skinChromaA = 10f,
+                    skinChromaB = 12f,
+                ),
+            ),
+            faceSharpnessScore = 0.025f,
+            faceNoiseEstimate = 0.005f,
+            sceneProfile = SceneProfile.BACKLIT_PORTRAIT,
+        )
+        val plan = engine.createPlan(sharpFace)
+        assertThat(plan.operations.map { it.type }).doesNotContain(OperationType.FACE_DETAIL_RESTORATION)
+        assertThat(plan.skipped.map { it.type }).contains(OperationType.FACE_DETAIL_RESTORATION)
+        assertAuditTrailComplete(plan)
+        assertNoEmDash(plan)
+    }
+    @Test
+    fun opticalDepthBokeh_activatesForDepthSeparatedSubject() {
+        val depthScene = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
+            contrastSpan = 0.40f,
+            depthMapWidth = 512,
+            depthMapHeight = 512,
+            depthMap = FloatArray(512 * 512) { 0.5f },
+            subjectDepthMedian = 0.3f,
+            backgroundDepthMedian = 0.7f,
+            depthSeparationScore = 0.35f,
+            subjectMask = SubjectMask(
+                width = 32,
+                height = 32,
+                alpha = FloatArray(32 * 32) { 0.8f },
+                subjectLuminance = 0.50f,
+                backgroundLuminance = 0.50f,
+                coverageRatio = 0.28f,
+            ),
+            sceneProfile = SceneProfile.PORTRAIT_LOW_LIGHT,
+        )
+        val plan = engine.createPlan(depthScene)
+        assertThat(plan.operations.map { it.type }).contains(OperationType.OPTICAL_DEPTH_BOKEH)
+        assertAuditTrailComplete(plan)
+        assertNoEmDash(plan)
+    }
+    @Test
+    fun opticalDepthBokeh_skippedWithoutDepthMap() {
+        val noDepth = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
+            sceneProfile = SceneProfile.PORTRAIT_LOW_LIGHT,
+        )
+        val plan = engine.createPlan(noDepth)
+        assertThat(plan.operations.map { it.type }).doesNotContain(OperationType.OPTICAL_DEPTH_BOKEH)
+        assertThat(plan.skipped.map { it.type }).contains(OperationType.OPTICAL_DEPTH_BOKEH)
+        assertAuditTrailComplete(plan)
+        assertNoEmDash(plan)
+    }
     private fun assertAuditTrailComplete(plan: EnhancementPlan) {
         assertThat(plan.operations.size + plan.skipped.size).isEqualTo(OperationType.entries.size)
         val combined = plan.operations.map { it.type } + plan.skipped.map { it.type }
         assertThat(combined).containsExactlyElementsIn(OperationType.entries)
     }
-
     private fun assertNoEmDash(plan: EnhancementPlan) {
         val emDash = "\u2014"
         assertThat(plan.summaryLabel).doesNotContain(emDash)

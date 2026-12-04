@@ -88,19 +88,19 @@ private fun createPortraitResult(): EnhancementResult {
             isAlreadyBalanced = false,
             operations = listOf(
                 PlannedOperation(
-                    type = OperationType.EXPOSURE_CURVE_RECOVERY,
+                    type = OperationType.EXPOSURE_AND_CCM_RECOVERY,
                     strength = 0.72f,
                     rationale = "Luminância baixa no plano principal.",
                 ),
                 PlannedOperation(
-                    type = OperationType.PORTRAIT_SELECTIVE_FILL,
+                    type = OperationType.PORTRAIT_RELIGHT_AND_FILL,
                     strength = 0.65f,
                     rationale = "Rosto em contraluz frente ao fundo.",
                 ),
             ),
             skipped = listOf(
                 SkippedOperation(
-                    type = OperationType.OPTICAL_MICRO_SHARPEN,
+                    type = OperationType.OPTICAL_DEPTH_BOKEH,
                     reason = "Nitidez original preservada: foco nítido detectado.",
                 ),
             ),
@@ -152,7 +152,7 @@ private fun createBalancedResult(): EnhancementResult {
             operations = emptyList(),
             skipped = listOf(
                 SkippedOperation(
-                    type = OperationType.EXPOSURE_CURVE_RECOVERY,
+                    type = OperationType.EXPOSURE_AND_CCM_RECOVERY,
                     reason = "Exposição média dentro da faixa ideal.",
                 ),
             ),

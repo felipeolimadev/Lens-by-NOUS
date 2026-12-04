@@ -7,6 +7,7 @@ import com.nous.camera.core.model.ImageDiagnosis
 import com.nous.camera.core.model.LiveSceneHint
 import com.nous.camera.core.model.NormalizedRect
 import com.nous.camera.core.model.SceneProfile
+import com.nous.camera.core.model.SubjectMask
 import com.nous.camera.core.model.pipeline.ImageAnalyzer
 import com.nous.camera.engine.router.AdaptivePhotoNetRunner
 import kotlin.math.abs
@@ -48,6 +49,7 @@ class DefaultImageAnalyzer(
 
             // Level A
             val metrics = PurePixelMetrics.analyzePixels(argb, pw, ph)
+            val lumaMap = FloatArray(pw * ph) { i -> PurePixelMetrics.rec709Luminance(argb[i]) }
 
             // Level B
             val faceOutput = faceAnalyzer.detectAndMeasure(
@@ -57,24 +59,38 @@ class DefaultImageAnalyzer(
                 height = ph,
                 fallbackMeanLuminance = metrics.meanLuminance,
             )
-            val subjectMask = subjectSegmenter.segmentSubject(
+            val subjectMaskResult = subjectSegmenter.segmentSubject(
                 proxyArgb = argb,
                 width = pw,
                 height = ph,
                 faces = faceOutput.faces,
             )
 
+            // --- Mascaras semanticas multiclasse (PH-03) ---
+            val skinMask = buildSkinMask(argb, pw, ph, faceOutput.faces)
+            val skyMask = buildSkyMask(argb, pw, ph)
+            val backgroundMask = buildBackgroundMask(subjectMaskResult, skinMask, skyMask, pw, ph)
+
+            // --- Mapa de profundidade monocular (placeholder PH-05) ---
+            // O depth runner sera injetado na PH-05. Enquanto nao disponivel, campos seguros padrao.
+            val depthMapWidth = 0
+            val depthMapHeight = 0
+            val depthMap = floatArrayOf()
+            val subjectDepthMedian = 0f
+            val backgroundDepthMedian = 0f
+            val depthSeparationScore = 0f
+
             // Level C
             val faces = faceOutput.faces
-            val bgLuma = subjectMask?.backgroundLuminance ?: faceOutput.backgroundLuminance
+            val bgLuma = subjectMaskResult?.backgroundLuminance ?: faceOutput.backgroundLuminance
             val minFace = faces.minOfOrNull { it.faceLuminance }
 
             val isBacklitFace = minFace != null &&
                 (bgLuma - minFace) > 0.22f &&
                 minFace < 0.38f
-            val isBacklitSubject = subjectMask != null &&
-                (subjectMask.backgroundLuminance - subjectMask.subjectLuminance) > 0.22f &&
-                subjectMask.subjectLuminance < 0.38f
+            val isBacklitSubject = subjectMaskResult != null &&
+                (subjectMaskResult.backgroundLuminance - subjectMaskResult.subjectLuminance) > 0.22f &&
+                subjectMaskResult.subjectLuminance < 0.38f
             val isBacklitPortrait = isBacklitFace || isBacklitSubject
 
             val isIntentionalLowKeyNight = metrics.meanLuminance < 0.22f &&
@@ -89,14 +105,15 @@ class DefaultImageAnalyzer(
                 isIntentionalLowKeyNight = isIntentionalLowKeyNight,
             )
 
-            val adaptiveRecipe = if (isIntentionalLowKeyNight) {
-                null
-            } else {
-                adaptivePhotoNetRunner?.estimateRecipe(
-                    bitmap = proxyBitmap,
-                    portrait = faces.isNotEmpty(),
-                )
-            }
+            // --- Receita parametrica para TODAS as cenas (incluindo noturnas) ---
+            // O DecisionEngine modulara a forca depois; nao descartar cenas noturnas aqui.
+            val adaptiveRecipe = adaptivePhotoNetRunner?.estimateRecipe(
+                bitmap = proxyBitmap,
+                portrait = faces.isNotEmpty(),
+            )
+
+            // --- Metricas de textura facial (Laplaciano local + MAD local) ---
+            val (faceSharpness, faceNoise) = computeFaceTextureMetrics(lumaMap, pw, ph, faces)
 
             val durationMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(1L)
 
@@ -120,8 +137,19 @@ class DefaultImageAnalyzer(
                 sceneProfile = sceneProfile,
                 analysisDurationMs = durationMs,
                 midtoneStdDev = metrics.midtoneStdDev,
-                subjectMask = subjectMask,
+                subjectMask = subjectMaskResult,
                 adaptivePhotoRecipe = adaptiveRecipe,
+                skinMask = skinMask,
+                skyMask = skyMask,
+                backgroundMask = backgroundMask,
+                depthMapWidth = depthMapWidth,
+                depthMapHeight = depthMapHeight,
+                depthMap = depthMap,
+                subjectDepthMedian = subjectDepthMedian,
+                backgroundDepthMedian = backgroundDepthMedian,
+                depthSeparationScore = depthSeparationScore,
+                faceSharpnessScore = faceSharpness,
+                faceNoiseEstimate = faceNoise,
             )
         } finally {
             if (shouldScale && proxyBitmap !== bitmap && !proxyBitmap.isRecycled) {
@@ -281,6 +309,144 @@ class DefaultImageAnalyzer(
             abs(metrics.labMeanA) >= 7f || abs(metrics.labMeanB) >= 9f ->
                 SceneProfile.WARM_COOL_CAST
             else -> SceneProfile.BALANCED
+        }
+    }
+
+    // --- Mascara de pele: CIELAB + reforco em regioes faciais ---
+    private fun buildSkinMask(
+        argb: IntArray,
+        width: Int,
+        height: Int,
+        faces: List<FaceRegion>,
+    ): FloatArray {
+        val mask = FloatArray(width * height)
+        for (i in 0 until width * height) {
+            val px = argb[i]
+            val r = (px ushr 16) and 0xFF
+            val g = (px ushr 8) and 0xFF
+            val b = px and 0xFF
+            val lab = PurePixelMetrics.rgbToLab(r, g, b)
+            // Setao de pele em CIELAB: L* moderado, a* avermelhado, b* amarelado
+            val isSkin = lab.l > 25f && lab.l < 85f &&
+                lab.a > 6f && lab.a < 35f &&
+                lab.b > 6f && lab.b < 35f &&
+                lab.a > lab.b - 5f
+            mask[i] = if (isSkin) 1f else 0f
+        }
+        // Reforca dentro das regioes faciais detectadas pelo ML Kit
+        for (face in faces) {
+            val rect = face.boundsNormalized
+            val x0 = (rect.left * (width - 1)).roundToInt().coerceIn(0, width - 1)
+            val x1 = (rect.right * (width - 1)).roundToInt().coerceIn(0, width - 1)
+            val y0 = (rect.top * (height - 1)).roundToInt().coerceIn(0, height - 1)
+            val y1 = (rect.bottom * (height - 1)).roundToInt().coerceIn(0, height - 1)
+            for (y in y0..y1) {
+                val row = y * width
+                for (x in x0..x1) {
+                    mask[row + x] = 1f
+                }
+            }
+        }
+        return mask
+    }
+
+    // --- Mascara de ceu: dominancia azul (CIELAB) + posicao vertical superior ---
+    private fun buildSkyMask(argb: IntArray, width: Int, height: Int): FloatArray {
+        val mask = FloatArray(width * height)
+        val skyBottom = (height * 0.72f).roundToInt()
+        for (y in 0 until height) {
+            val row = y * width
+            val ny = y.toFloat() / height
+            for (x in 0 until width) {
+                val px = argb[row + x]
+                val r = (px ushr 16) and 0xFF
+                val g = (px ushr 8) and 0xFF
+                val b = px and 0xFF
+                val lab = PurePixelMetrics.rgbToLab(r, g, b)
+                // Ceu: mais azul que amarelo, claridade moderada, regiao superior
+                val isSky = lab.b < lab.a - 5f &&
+                    lab.l > 30f &&
+                    ny < 0.72f &&
+                    b > r + 15f
+                mask[row + x] = if (isSky) 1f else 0f
+            }
+        }
+        return mask
+    }
+
+    // --- Mascara de fundo: inverso da mascara de sujeito (ou aproximacao sem pele/ceu) ---
+    private fun buildBackgroundMask(
+        subjectMask: SubjectMask?,
+        skinMask: FloatArray,
+        skyMask: FloatArray,
+        width: Int,
+        height: Int,
+    ): FloatArray {
+        val total = width * height
+        val mask = FloatArray(total)
+        if (subjectMask != null && subjectMask.alpha.size == total) {
+            for (i in 0 until total) {
+                mask[i] = (1f - subjectMask.alpha[i]).coerceIn(0f, 1f)
+            }
+        } else {
+            for (i in 0 until total) {
+                val fg = max(skinMask[i], skyMask[i])
+                mask[i] = (1f - fg).coerceIn(0f, 1f)
+            }
+        }
+        return mask
+    }
+
+    // --- Metricas de textura facial: Laplaciano local (nitidez) + MAD local (ruido) ---
+    private fun computeFaceTextureMetrics(
+        lumaMap: FloatArray,
+        width: Int,
+        height: Int,
+        faces: List<FaceRegion>,
+    ): Pair<Float, Float> {
+        if (faces.isEmpty()) return Pair(0f, 0f)
+
+        var totalSharpness = 0f
+        var totalNoise = 0f
+        var count = 0
+
+        for (face in faces) {
+            val rect = face.boundsNormalized
+            val x0 = (rect.left * (width - 1)).roundToInt().coerceIn(0, width - 1)
+            val x1 = (rect.right * (width - 1)).roundToInt().coerceIn(0, width - 1)
+            val y0 = (rect.top * (height - 1)).roundToInt().coerceIn(0, height - 1)
+            val y1 = (rect.bottom * (height - 1)).roundToInt().coerceIn(0, height - 1)
+
+            val fw = x1 - x0 + 1
+            val fh = y1 - y0 + 1
+            if (fw < 3 || fh < 3) continue
+
+            // Extrair regiao facial para luma map local
+            val faceLuma = FloatArray(fw * fh)
+            var idx = 0
+            for (y in y0..y1) {
+                val srcRow = y * width
+                for (x in x0..x1) {
+                    faceLuma[idx++] = lumaMap[srcRow + x]
+                }
+            }
+
+            var faceMean = 0f
+            for (v in faceLuma) faceMean += v
+            faceMean /= faceLuma.size
+
+            val sharpness = PurePixelMetrics.computeNormalizedLaplacianVariance(faceLuma, fw, fh, faceMean)
+            val noise = PurePixelMetrics.computeDarkFlatBlockNoiseMad(faceLuma, fw, fh)
+
+            totalSharpness += sharpness
+            totalNoise += noise
+            count++
+        }
+
+        return if (count > 0) {
+            Pair(totalSharpness / count, totalNoise / count)
+        } else {
+            Pair(0f, 0f)
         }
     }
 

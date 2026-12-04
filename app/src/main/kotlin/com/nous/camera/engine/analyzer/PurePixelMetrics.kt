@@ -394,7 +394,7 @@ object PurePixelMetrics {
         return 1f
     }
 
-    private fun computeNormalizedLaplacianVariance(
+    internal fun computeNormalizedLaplacianVariance(
         lumaMap: FloatArray,
         width: Int,
         height: Int,
@@ -428,7 +428,7 @@ object PurePixelMetrics {
         return (variance / brightnessNorm).toFloat()
     }
 
-    private fun computeDarkFlatBlockNoiseMad(
+    internal fun computeDarkFlatBlockNoiseMad(
         lumaMap: FloatArray,
         width: Int,
         height: Int,

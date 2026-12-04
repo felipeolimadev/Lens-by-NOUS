@@ -58,7 +58,7 @@ interface ModelDownloadRepository {
     val modelsState: StateFlow<List<NeuralModelItemState>>
     fun resolveInstalledModelPath(id: NeuralModelId): String?
     suspend fun downloadModel(id: NeuralModelId)
-    suspend fun downloadEssentialPack()
+    suspend fun downloadUnifiedPipelinePack()
     suspend fun deleteModel(id: NeuralModelId)
     fun refreshDiskState()
 }

@@ -1,5 +1,4 @@
 package com.nous.camera.engine.modelhub
-
 import android.content.Context
 import com.nous.camera.core.model.ModelInstallState
 import com.nous.camera.core.model.NeuralModelId
@@ -30,35 +29,29 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-
 /**
  * Repositório offline-first para download sob demanda e validação de integridade
- * dos modelos LiteRT (.tflite) hospedados no Hugging Face.
+ * dos modelos LiteRT (.tflite / .onnx) hospedados no Hugging Face.
  */
 class HuggingFaceModelRepository(
     private val context: Context,
     private val onBeforeDelete: (NeuralModelId) -> Unit = {},
 ) : ModelDownloadRepository {
-
-    private val modelsDir = File(context.noBackupFilesDir, MODELS_SUBDIR)
+    private val modelsDir = File(context.noBackupFilesDir, "models")
     private val perIdMutexes = EnumMap<NeuralModelId, Mutex>(NeuralModelId::class.java).apply {
         NeuralModelId.entries.forEach { put(it, Mutex()) }
     }
     private val activeDownloads = ConcurrentHashMap<NeuralModelId, Job>()
-
     private val _modelsState = MutableStateFlow<List<NeuralModelItemState>>(emptyList())
     override val modelsState: StateFlow<List<NeuralModelItemState>> = _modelsState.asStateFlow()
-
     init {
         refreshDiskState()
     }
-
     override fun resolveInstalledModelPath(id: NeuralModelId): String? {
         val spec = NousModelCatalog.specFor(id)
         val target = modelFile(spec)
         return if (isValidInstalledFile(target, spec)) target.absolutePath else null
     }
-
     override suspend fun downloadModel(id: NeuralModelId) {
         val spec = NousModelCatalog.specFor(id)
         mutexFor(id).withLock {
@@ -67,7 +60,6 @@ class HuggingFaceModelRepository(
                 updateItemState(id, ModelInstallState.Installed(target.absolutePath, target.length()))
                 return@withLock
             }
-
             withContext(Dispatchers.IO) {
                 val job = coroutineContext[Job]
                 if (job != null) {
@@ -105,15 +97,13 @@ class HuggingFaceModelRepository(
             }
         }
     }
-
-    override suspend fun downloadEssentialPack() {
-        for (spec in NousModelCatalog.entries) {
-            if (!spec.isEssential) continue
-            if (resolveInstalledModelPath(spec.id) != null) continue
-            downloadModel(spec.id)
+    override suspend fun downloadUnifiedPipelinePack() {
+        for (spec in NousModelCatalog.entries.filter { it.isEssential }) {
+            if (resolveInstalledModelPath(spec.id) == null) {
+                downloadModel(spec.id)
+            }
         }
     }
-
     override suspend fun deleteModel(id: NeuralModelId) {
         activeDownloads[id]?.cancelAndJoin()
         mutexFor(id).withLock {
@@ -127,7 +117,6 @@ class HuggingFaceModelRepository(
             }
         }
     }
-
     override fun refreshDiskState() {
         _modelsState.update { current ->
             val currentById = current.associateBy { it.spec.id }
@@ -145,16 +134,12 @@ class HuggingFaceModelRepository(
             }
         }
     }
-
     private fun mutexFor(id: NeuralModelId): Mutex =
         perIdMutexes.getValue(id)
-
     private fun modelFile(spec: NeuralModelSpec): File =
         File(modelsDir, spec.fileName)
-
     private fun partFile(spec: NeuralModelSpec): File =
         File(modelsDir, "${spec.fileName}.part")
-
     private fun diskStateFor(spec: NeuralModelSpec): ModelInstallState {
         val target = modelFile(spec)
         return if (isValidInstalledFile(target, spec)) {
@@ -163,17 +148,12 @@ class HuggingFaceModelRepository(
             ModelInstallState.NotInstalled
         }
     }
-
     private fun isValidInstalledFile(file: File, spec: NeuralModelSpec): Boolean =
         file.isFile && file.length() == spec.sizeBytes && isValidModelHeader(file, spec)
-
     private fun isValidModelHeader(file: File, spec: NeuralModelSpec): Boolean = when (spec.format) {
         NeuralModelFormat.TFLITE -> hasValidTfl3Magic(file)
-        // ONNX uses protobuf and has no fixed magic. SHA-256 protects downloads;
-        // ONNX Runtime validates the graph when the inference session is opened.
-        NeuralModelFormat.ONNX -> file.length() >= MIN_ONNX_BYTES
+        NeuralModelFormat.ONNX -> file.length() >= 1_024L
     }
-
     private fun hasValidTfl3Magic(file: File): Boolean {
         return runCatching {
             file.inputStream().use { input ->
@@ -192,18 +172,15 @@ class HuggingFaceModelRepository(
             }
         }.getOrDefault(false)
     }
-
     private suspend fun downloadAndVerifyToPart(spec: NeuralModelSpec, partFile: File) {
         val (connection, contentLength) = openVerifiedHttpsStream(spec.downloadUrl)
         try {
             val totalBytes = contentLength.takeIf { it > 0L } ?: spec.sizeBytes
             updateItemState(spec.id, ModelInstallState.Downloading(0L, totalBytes))
-
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(STREAM_BUFFER_BYTES)
             var downloaded = 0L
             var lastEmitMs = monotonicMillis()
-
             connection.inputStream.use { input ->
                 partFile.outputStream().use { output ->
                     while (true) {
@@ -214,7 +191,6 @@ class HuggingFaceModelRepository(
                         output.write(buffer, 0, read)
                         digest.update(buffer, 0, read)
                         downloaded += read
-
                         val nowMs = monotonicMillis()
                         if (nowMs - lastEmitMs >= PROGRESS_THROTTLE_MS) {
                             lastEmitMs = nowMs
@@ -227,20 +203,16 @@ class HuggingFaceModelRepository(
                     output.flush()
                 }
             }
-
             updateItemState(spec.id, ModelInstallState.Downloading(downloaded, totalBytes))
-
             if (downloaded != spec.sizeBytes || partFile.length() != spec.sizeBytes) {
                 throw IOException(
                     "Tamanho incompatível para ${spec.title}: esperado ${spec.sizeBytes} bytes, recebido $downloaded bytes.",
                 )
             }
-
             val actualHash = digest.digest().toLowerHex()
             if (!actualHash.equals(spec.sha256, ignoreCase = true)) {
                 throw IOException("Verificação SHA-256 falhou para ${spec.title}.")
             }
-
             if (!isValidModelHeader(partFile, spec)) {
                 throw IOException("Arquivo baixado não possui assinatura TFL3 válida.")
             }
@@ -248,11 +220,9 @@ class HuggingFaceModelRepository(
             connection.disconnect()
         }
     }
-
     private fun openVerifiedHttpsStream(initialUrl: String): Pair<HttpsURLConnection, Long> {
         var currentUrl = URL(initialUrl)
         var redirectCount = 0
-
         while (true) {
             validateTrustedHuggingFaceUrl(currentUrl)
             val connection = (currentUrl.openConnection() as? HttpsURLConnection)
@@ -263,14 +233,12 @@ class HuggingFaceModelRepository(
             connection.readTimeout = READ_TIMEOUT_MS
             connection.instanceFollowRedirects = false
             connection.useCaches = false
-
             val responseCode = try {
                 connection.responseCode
             } catch (t: Throwable) {
                 connection.disconnect()
                 throw t
             }
-
             if (responseCode in REDIRECT_CODES) {
                 val location = connection.getHeaderField("Location")
                 connection.disconnect()
@@ -284,16 +252,13 @@ class HuggingFaceModelRepository(
                 currentUrl = URL(currentUrl, location)
                 continue
             }
-
             if (responseCode != HttpsURLConnection.HTTP_OK) {
                 connection.disconnect()
                 throw IOException("Erro HTTP $responseCode ao baixar o modelo.")
             }
-
             return connection to connection.contentLengthLong
         }
     }
-
     private fun validateTrustedHuggingFaceUrl(url: URL) {
         if (!url.protocol.equals("https", ignoreCase = true)) {
             throw IOException("Apenas conexões HTTPS são permitidas para baixar modelos.")
@@ -306,7 +271,6 @@ class HuggingFaceModelRepository(
             throw IOException("Host não autorizado para download de modelos: $host")
         }
     }
-
     private fun movePartToTarget(partFile: File, target: File) {
         try {
             Files.move(
@@ -328,7 +292,6 @@ class HuggingFaceModelRepository(
             }
         }
     }
-
     private fun deleteMatchingXnnPackCaches(spec: NeuralModelSpec) {
         val prefix = "${spec.fileName}-"
         context.codeCacheDir.listFiles()?.forEach { file ->
@@ -340,7 +303,6 @@ class HuggingFaceModelRepository(
             }
         }
     }
-
     private fun updateItemState(id: NeuralModelId, newState: ModelInstallState) {
         _modelsState.update { items ->
             items.map { item ->
@@ -348,9 +310,7 @@ class HuggingFaceModelRepository(
             }
         }
     }
-
     private fun monotonicMillis(): Long = System.nanoTime() / 1_000_000L
-
     private fun ByteArray.toLowerHex(): String {
         val out = CharArray(size * 2)
         for (i in indices) {
@@ -360,12 +320,9 @@ class HuggingFaceModelRepository(
         }
         return String(out)
     }
-
     companion object {
-        private const val MODELS_SUBDIR = "models"
         private const val XNNPACK_CACHE_SUFFIX = ".xnnpack_cache"
         private const val TFL3_HEADER_BYTES = 8
-        private const val MIN_ONNX_BYTES = 1_024L
         private const val STREAM_BUFFER_BYTES = 32 * 1024
         private const val PROGRESS_THROTTLE_MS = 80L
         private const val CONNECT_TIMEOUT_MS = 20_000

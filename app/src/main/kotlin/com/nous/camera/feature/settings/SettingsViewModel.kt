@@ -115,7 +115,7 @@ class SettingsViewModel(
 
     fun onDownloadEssentialPack() {
         viewModelScope.launch {
-            modelDownloadRepository?.downloadEssentialPack()
+            modelDownloadRepository?.downloadUnifiedPipelinePack()
         }
     }
 
