@@ -2,12 +2,13 @@ package com.nous.camera.engine.router
 
 import com.google.common.truth.Truth.assertThat
 import com.nous.camera.engine.analyzer.PurePixelMetrics
+import kotlin.math.pow
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.junit.runners.JUnit4
+import androidx.test.ext.junit.runners.AndroidJUnit4
 
-@RunWith(JUnit4::class)
+@RunWith(AndroidJUnit4::class)
 class FrequencySeparationBlenderTest {
 
     @Test
@@ -60,8 +61,8 @@ class FrequencySeparationBlenderTest {
         assertThat(rightDiff).isLessThan(5.0) // Low frequency preserved
 
         // Left half (gain=1): should have higher frequency content than tonal
-        val leftHalfFused = fusedPixels.slice(0 until w * h / 2)
-        val leftHalfTonal = tonal.slice(0 until w * h / 2)
+        val leftHalfFused = fusedPixels.slice(0 until w * h / 2).toIntArray()
+        val leftHalfTonal = tonal.slice(0 until w * h / 2).toIntArray()
         val fusedLaplacian = computeLaplacianVariance(leftHalfFused, w / 2, h)
         val tonalLaplacian = computeLaplacianVariance(leftHalfTonal, w / 2, h)
         assertThat(fusedLaplacian).isGreaterThan(tonalLaplacian) // High frequency transferred
@@ -153,7 +154,7 @@ class FrequencySeparationBlenderTest {
     }
 
     private fun computeLaplacianVariance(pixels: IntArray, w: Int, h: Int): Double {
-        val luma = DoubleArray(pixels.size) { PurePixelMetrics.rec709Luminance(pixels[it]) }
+        val luma = DoubleArray(pixels.size) { PurePixelMetrics.rec709Luminance(pixels[it]).toDouble() }
         var sum = 0.0
         var count = 0
         for (y in 1 until h - 1) {

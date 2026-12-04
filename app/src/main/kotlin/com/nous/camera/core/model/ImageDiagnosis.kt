@@ -134,6 +134,16 @@ data class ImageDiagnosis(
     // Métricas de textura facial agregadas sobre as regioes faciais detectadas.
     val faceSharpnessScore: Float = 0f,
     val faceNoiseEstimate: Float = 0f,
+    /** True when the image-level metrics indicate an actual low-light scene. */
+    val isNightScene: Boolean = false,
+    /** Confidence from 0f to 1f that the scene was captured in low light. */
+    val nightConfidence: Float = 0f,
+    /** Noise estimate used for conditional night denoising, defaults to [noiseEstimate]. */
+    val residualNoiseLevel: Float = noiseEstimate,
+    /** ISO reported by capture metadata, 0 means unavailable for imported images. */
+    val sensorGainIso: Int = 0,
+    /** Whether this diagnosis was produced from an active RAW burst pipeline. */
+    val hasRawBurst: Boolean = false,
 ) {
     val hasPortrait: Boolean get() = faces.isNotEmpty()
     val minFaceLuminance: Float? get() = faces.minOfOrNull { it.faceLuminance }

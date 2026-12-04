@@ -2,6 +2,7 @@ package com.nous.camera.engine.decision
 
 import com.google.common.truth.Truth.assertThat
 import com.nous.camera.core.model.EnhancementPlan
+import com.nous.camera.core.model.AdaptivePhotoRecipe
 import com.nous.camera.core.model.FaceRegion
 import com.nous.camera.core.model.ImageDiagnosis
 import com.nous.camera.core.model.NormalizedRect
@@ -85,6 +86,98 @@ class DecisionEngineTest {
         assertThat(plan.skipped.map { it.type }).contains(OperationType.OPTICAL_DEPTH_BOKEH)
         assertAuditTrailComplete(plan)
         assertNoEmDash(plan)
+    }
+
+    @Test
+    fun detectedNightScene_selectsConditionalNeuralPathAndSkipsGlobalRetouch() {
+        val night = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
+            meanLuminance = 0.24f,
+            noiseEstimate = 0.021f,
+            residualNoiseLevel = 0.021f,
+            isNightScene = true,
+            nightConfidence = 0.82f,
+            sceneProfile = SceneProfile.LOW_LIGHT,
+        )
+
+        val plan = engine.createPlan(night)
+        val operationTypes = plan.operations.map { it.type }
+
+        assertThat(operationTypes).containsNoneOf(
+            OperationType.NEURAL_AWB,
+            OperationType.RESIDUAL_DENOISE,
+            OperationType.NIGHT_RESTORATION,
+        )
+        assertThat(operationTypes).containsNoneOf(
+            OperationType.EXPOSURE_AND_CCM_RECOVERY,
+            OperationType.ADAPTIVE_PHOTO_RETOUCH,
+            OperationType.MASKED_3D_LUT_GRADING,
+        )
+        assertThat(plan.skipped.map { it.type }).contains(OperationType.RAW_HDR_MERGE)
+        assertThat(plan.skipped.map { it.type }).containsAtLeast(
+            OperationType.NEURAL_AWB,
+            OperationType.RESIDUAL_DENOISE,
+            OperationType.NIGHT_RESTORATION,
+        )
+        assertAuditTrailComplete(plan)
+        assertNoEmDash(plan)
+    }
+
+    @Test
+    fun nightSceneUsesExistingAdaptiveRecipeWhenAvailable() {
+        val night = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
+            meanLuminance = 0.24f,
+            isNightScene = true,
+            nightConfidence = 0.72f,
+            adaptivePhotoRecipe = AdaptivePhotoRecipe(
+                styleId = 0,
+                parameters = List(AdaptivePhotoRecipe.PARAMETER_COUNT) { 0f },
+                sceneProbabilities = List(AdaptivePhotoRecipe.SCENE_COUNT) { 0.1f },
+            ),
+            sceneProfile = SceneProfile.LOW_LIGHT,
+        )
+
+        val plan = engine.createPlan(night)
+        assertThat(plan.operations.map { it.type }).contains(OperationType.NIGHT_RESTORATION)
+        assertThat(plan.operations.first { it.type == OperationType.NIGHT_RESTORATION }.rationale)
+            .contains("receita local disponivel")
+        assertAuditTrailComplete(plan)
+    }
+
+    @Test
+    fun nightSceneWithRawBurstFlagStillSkipsMergeUntilPayloadIsWired() {
+        val night = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
+            meanLuminance = 0.22f,
+            isNightScene = true,
+            nightConfidence = 0.76f,
+            hasRawBurst = true,
+            residualNoiseLevel = 0.018f,
+            sceneProfile = SceneProfile.LOW_LIGHT,
+        )
+
+        val plan = engine.createPlan(night)
+        val operationTypes = plan.operations.map { it.type }
+
+        assertThat(operationTypes).doesNotContain(OperationType.RAW_HDR_MERGE)
+        assertThat(plan.skipped.map { it.type }).contains(OperationType.RAW_HDR_MERGE)
+        assertThat(plan.skipped.first { it.type == OperationType.RAW_HDR_MERGE }.reason)
+            .contains("sem conexao CameraX com o roteador")
+        assertAuditTrailComplete(plan)
+    }
+
+    @Test
+    fun cleanNightScene_skipsResidualDenoising() {
+        val night = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
+            meanLuminance = 0.25f,
+            isNightScene = true,
+            nightConfidence = 0.70f,
+            residualNoiseLevel = 0.002f,
+            sceneProfile = SceneProfile.LOW_LIGHT,
+        )
+
+        val plan = engine.createPlan(night)
+        assertThat(plan.operations.map { it.type }).doesNotContain(OperationType.RESIDUAL_DENOISE)
+        assertThat(plan.skipped.map { it.type }).contains(OperationType.RESIDUAL_DENOISE)
+        assertAuditTrailComplete(plan)
     }
     @Test
     fun intentionalLowKeyNight_preservesShadowsWithoutGlobalExposureOrFreqFusion() {

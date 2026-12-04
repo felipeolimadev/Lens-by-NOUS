@@ -84,7 +84,11 @@ class DefaultEnhancementRouter(
         val parts = mutableListOf<String>()
         var result = bitmap
 
-        val exposureOp = plan.operations.firstOrNull { it.type == OperationType.EXPOSURE_AND_CCM_RECOVERY }
+        val exposureOp = if (diagnosis.isNightScene) {
+            null
+        } else {
+            plan.operations.firstOrNull { it.type == OperationType.EXPOSURE_AND_CCM_RECOVERY }
+        }
         if (exposureOp != null) {
             val proxy = buildProxy(result, 512)
             val exposureResult = onnxIatExposureRunner.estimateExposureAndCCM(
@@ -99,15 +103,32 @@ class DefaultEnhancementRouter(
         }
 
         val adaptiveOp = plan.operations.firstOrNull { it.type == OperationType.ADAPTIVE_PHOTO_RETOUCH }
-        if (adaptiveOp != null) {
-            val recipe = diagnosis.adaptivePhotoRecipe
-            if (recipe != null) {
-                result = applyAdaptivePhotoRetouch(result, recipe, adaptiveOp.strength, width, height)
-                parts += "AdaptivePhotoNet"
-            }
+        val nightRestoreOp = plan.operations.firstOrNull { it.type == OperationType.NIGHT_RESTORATION }
+        val recipe = diagnosis.adaptivePhotoRecipe
+        val nightStrength = nightRestoreOp?.let {
+            NightRestorationPolicy.resolveStrength(
+                requestedStrength = it.strength,
+                confidence = diagnosis.nightConfidence,
+                residualNoiseLevel = diagnosis.residualNoiseLevel,
+                isNightScene = diagnosis.isNightScene,
+                isIntentionalLowKeyNight = diagnosis.isIntentionalLowKeyNight,
+            )
+        }
+        if (nightStrength != null && recipe != null) {
+            // Reuse the already validated AdaptivePhotoNet recipe when available.
+            // This is a conservative exposure-only fallback, not a dedicated night denoiser.
+            result = applyAdaptivePhotoRetouch(result, recipe, nightStrength, width, height)
+            parts += "AdaptivePhotoNet conservative night exposure"
+        } else if (adaptiveOp != null && recipe != null && !diagnosis.isNightScene) {
+            result = applyAdaptivePhotoRetouch(result, recipe, adaptiveOp.strength, width, height)
+            parts += "AdaptivePhotoNet"
         }
 
-        val lutOp = plan.operations.firstOrNull { it.type == OperationType.MASKED_3D_LUT_GRADING }
+        val lutOp = if (diagnosis.isNightScene) {
+            null
+        } else {
+            plan.operations.firstOrNull { it.type == OperationType.MASKED_3D_LUT_GRADING }
+        }
         if (lutOp != null) {
             val proxy = buildProxy(result, 512)
             val lutWeights = onnxAdaptive3dLutRunner.estimateLutWeights(

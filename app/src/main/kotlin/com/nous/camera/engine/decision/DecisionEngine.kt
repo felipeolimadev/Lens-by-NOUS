@@ -67,6 +67,7 @@ data class DecisionCalibrationConfig(
     val depthSeparationThreshold: Float = 0.28f,
     val lowKeyNightFaceStrength: Float = 0.25f,
     val lowKeyNightTextureStrength: Float = 0.30f,
+    val nightResidualNoiseThreshold: Float = 0.008f,
 )
 
 /**
@@ -80,6 +81,10 @@ class DecisionEngine(
     fun createPlan(diagnosis: ImageDiagnosis): EnhancementPlan {
         val operations = mutableListOf<PlannedOperation>()
         val skipped = mutableListOf<SkippedOperation>()
+
+        if (diagnosis.isNightScene && !diagnosis.isIntentionalLowKeyNight) {
+            return createNightScenePlan(diagnosis, operations, skipped)
+        }
 
         if (isAlreadyBalanced(diagnosis)) {
             skipped += allSkipped("Fotografia já equilibrada em exposição, contraste e cor.")
@@ -352,6 +357,54 @@ class DecisionEngine(
             summaryLabel = buildSummaryLabel(diagnosis.sceneProfile, operations),
             isAlreadyBalanced = false,
             operations = operations,
+            skipped = completeAuditTrail(operations, skipped, "Operacao dispensada fora da rota noturna."),
+        )
+    }
+
+    private fun createNightScenePlan(
+        diagnosis: ImageDiagnosis,
+        operations: MutableList<PlannedOperation>,
+        skipped: MutableList<SkippedOperation>,
+    ): EnhancementPlan {
+        if (diagnosis.adaptivePhotoRecipe != null) {
+            operations += PlannedOperation(
+                type = OperationType.NIGHT_RESTORATION,
+                strength = diagnosis.nightConfidence.coerceIn(0.25f, 0.65f),
+                rationale = "Aplica a receita local disponivel com intensidade limitada pela confianca noturna.",
+            )
+        }
+        if (diagnosis.highlightClipRatio >= config.sCurveMinHighlightClip || diagnosis.faces.isNotEmpty()) {
+            operations += PlannedOperation(
+                type = OperationType.HIGHLIGHT_AND_SKIN_GUARD,
+                strength = config.lowKeyNightFaceStrength,
+                rationale = "Protege pontos de luz e tons de pele durante o ajuste noturno.",
+            )
+        }
+
+        val usedTypes = operations.mapTo(mutableSetOf()) { it.type }
+        skipped += OperationType.entries
+            .filterNot { it in usedTypes }
+            .map { type ->
+                val reason = when (type) {
+                    OperationType.RAW_HDR_MERGE -> RAW_BURST_UNAVAILABLE_REASON
+                    OperationType.NEURAL_AWB -> "Modelo FC4 validado ainda indisponivel; balanço neural dispensado."
+                    OperationType.RESIDUAL_DENOISE -> if (diagnosis.residualNoiseLevel >= config.nightResidualNoiseThreshold) {
+                        "Modelo NAFNet validado ainda indisponivel; denoise neural dispensado apesar do ruido medido."
+                    } else {
+                        "Ruido residual abaixo do limiar e modelo NAFNet nao disponivel."
+                    }
+                    OperationType.NIGHT_RESTORATION -> "Sem receita local compativel; restauracao neural noturna dispensada."
+                    OperationType.HIGHLIGHT_AND_SKIN_GUARD -> "Sem clipping ou rosto detectado para protecao adicional."
+                    else -> "Dispensada na rota noturna para evitar amplificacao de ruido ou alteracao global da cena."
+                }
+                SkippedOperation(type, reason)
+            }
+
+        return EnhancementPlan(
+            sceneProfile = diagnosis.sceneProfile,
+            summaryLabel = "Cena noturna: ${operations.size} etapas condicionais",
+            isAlreadyBalanced = false,
+            operations = operations,
             skipped = skipped,
         )
     }
@@ -459,6 +512,27 @@ class DecisionEngine(
             "Desfoque optico dispensado em cena noturna low-key para preservar a atmosfera original.",
         )
 
+        skipped += SkippedOperation(
+            OperationType.RAW_HDR_MERGE,
+            RAW_BURST_UNAVAILABLE_REASON,
+        )
+        skipped += SkippedOperation(
+            OperationType.RESIDUAL_DENOISE,
+            if (diagnosis.residualNoiseLevel >= config.nightResidualNoiseThreshold) {
+                "Modelo NAFNet validado ainda indisponivel; denoise dispensado para manter a rota low-key previsivel."
+            } else {
+                "Ruido residual dentro da tolerancia para a cena low-key."
+            },
+        )
+        skipped += SkippedOperation(
+            OperationType.NEURAL_AWB,
+            "Balanço de branco neural dispensado para preservar a dominante intencional da cena.",
+        )
+        skipped += SkippedOperation(
+            OperationType.NIGHT_RESTORATION,
+            "Restauracao global dispensada para preservar sombras e contraste low-key intencionais.",
+        )
+
         // 9. HIGHLIGHT_AND_SKIN_GUARD (controlled)
         if (diagnosis.highlightClipRatio >= config.sCurveMinHighlightClip) {
             operations += PlannedOperation(
@@ -484,7 +558,7 @@ class DecisionEngine(
             summaryLabel = summary,
             isAlreadyBalanced = false,
             operations = operations,
-            skipped = skipped,
+            skipped = completeAuditTrail(operations, skipped, "Operacao nao necessaria na cena low-key."),
         )
     }
 
@@ -535,7 +609,29 @@ class DecisionEngine(
     }
 
     private fun allSkipped(reason: String): List<SkippedOperation> =
-        OperationType.entries.map { SkippedOperation(it, reason) }
+        OperationType.entries.map { type ->
+            SkippedOperation(
+                type,
+                if (type == OperationType.RAW_HDR_MERGE) RAW_BURST_UNAVAILABLE_REASON else reason,
+            )
+        }
+
+    private fun completeAuditTrail(
+        operations: List<PlannedOperation>,
+        skipped: List<SkippedOperation>,
+        reason: String,
+    ): List<SkippedOperation> {
+        val accounted = operations.mapTo(mutableSetOf()) { it.type }
+            .apply { addAll(skipped.map { it.type }) }
+        return skipped + OperationType.entries
+            .filterNot { it in accounted }
+            .map { type ->
+                SkippedOperation(
+                    type,
+                    if (type == OperationType.RAW_HDR_MERGE) RAW_BURST_UNAVAILABLE_REASON else reason,
+                )
+            }
+    }
 
     private fun buildSummaryLabel(profile: SceneProfile, operations: List<PlannedOperation>): String {
         val count = operations.size
@@ -551,4 +647,9 @@ class DecisionEngine(
     private fun clamp(value: Float, min: Float, max: Float): Float = value.coerceIn(min, max)
 
     private fun Float.absoluteValue(): Float = abs(this)
+
+    private companion object {
+        const val RAW_BURST_UNAVAILABLE_REASON =
+            "Burst RAW experimental sem conexao CameraX com o roteador; mantido o quadro de entrada."
+    }
 }

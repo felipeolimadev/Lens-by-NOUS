@@ -15,6 +15,10 @@ enum class OperationType(val displayTitle: String) {
     FREQUENCY_SEPARATION_FUSION("Fusao por separacao de frequencias"),
     OPTICAL_DEPTH_BOKEH("Desfoque optico por profundidade"),
     HIGHLIGHT_AND_SKIN_GUARD("Protecao altas luzes e tom de pele"),
+    RAW_HDR_MERGE("Fusao de burst RAW"),
+    NEURAL_AWB("Balanco de branco neural"),
+    RESIDUAL_DENOISE("Reducao de ruido residual"),
+    NIGHT_RESTORATION("Restauracao noturna"),
 }
 
 data class PlannedOperation(

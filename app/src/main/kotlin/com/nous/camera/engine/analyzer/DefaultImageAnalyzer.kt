@@ -99,6 +99,14 @@ class DefaultImageAnalyzer(
                 subjectMaskResult.subjectLuminance < 0.38f
             val isBacklitPortrait = isBacklitFace || isBacklitSubject
 
+            val nightResult = NightSceneHeuristics.classify(
+                meanLuminance = metrics.meanLuminance,
+                p05Luminance = metrics.p05Luminance,
+                p95Luminance = metrics.p95Luminance,
+                shadowClipRatio = metrics.shadowClipRatio,
+                noiseEstimate = metrics.noiseEstimate,
+            )
+
             val isIntentionalLowKeyNight = metrics.meanLuminance < 0.22f &&
                 metrics.shadowClipRatio > 0.35f &&
                 metrics.p95Luminance > 0.78f &&
@@ -109,6 +117,7 @@ class DefaultImageAnalyzer(
                 faces = faces,
                 isBacklitPortrait = isBacklitPortrait,
                 isIntentionalLowKeyNight = isIntentionalLowKeyNight,
+                isNightScene = nightResult.isNight,
             )
 
             // --- Receita parametrica para TODAS as cenas (incluindo noturnas) ---
@@ -156,6 +165,9 @@ class DefaultImageAnalyzer(
                 depthSeparationScore = depthSeparationScore,
                 faceSharpnessScore = faceSharpness,
                 faceNoiseEstimate = faceNoise,
+                isNightScene = nightResult.isNight,
+                nightConfidence = nightResult.confidence,
+                residualNoiseLevel = metrics.noiseEstimate,
             )
         } finally {
             if (shouldScale && proxyBitmap !== bitmap && !proxyBitmap.isRecycled) {
@@ -301,6 +313,7 @@ class DefaultImageAnalyzer(
         faces: List<FaceRegion>,
         isBacklitPortrait: Boolean,
         isIntentionalLowKeyNight: Boolean,
+        isNightScene: Boolean,
     ): SceneProfile {
         val minFace = faces.minOfOrNull { it.faceLuminance }
         return when {
@@ -308,6 +321,7 @@ class DefaultImageAnalyzer(
             isBacklitPortrait -> SceneProfile.BACKLIT_PORTRAIT
             minFace != null && minFace < 0.38f && metrics.meanLuminance < 0.40f ->
                 SceneProfile.PORTRAIT_LOW_LIGHT
+            isNightScene -> if (faces.isNotEmpty()) SceneProfile.PORTRAIT_LOW_LIGHT else SceneProfile.LOW_LIGHT
             metrics.meanLuminance < 0.36f || metrics.shadowClipRatio > 0.20f ->
                 SceneProfile.LOW_LIGHT
             metrics.highlightClipRatio >= 0.05f || metrics.meanLuminance > 0.76f ->
