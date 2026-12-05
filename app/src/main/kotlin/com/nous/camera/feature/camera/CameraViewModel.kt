@@ -263,7 +263,7 @@ class CameraViewModel(
         }
     }
 
-    fun onCaptureReset() {
+    fun onCaptureReset(rebindCamera: Boolean = false) {
         _uiState.update { current ->
             when (current) {
                 is CameraUiState.Capturing -> {
@@ -276,7 +276,11 @@ class CameraViewModel(
                         exposureRange = current.exposureRange,
                         exposureStepEv = current.exposureStepEv,
                         captureErrorMessage = null,
-                        rebindGeneration = current.rebindGeneration,
+                        rebindGeneration = if (rebindCamera) {
+                            current.rebindGeneration + 1
+                        } else {
+                            current.rebindGeneration
+                        },
                     )
                     lastReadySnapshot = updated
                     updated

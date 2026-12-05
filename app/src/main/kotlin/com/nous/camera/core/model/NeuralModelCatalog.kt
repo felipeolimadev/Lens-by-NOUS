@@ -11,6 +11,7 @@ enum class NeuralModelId(val fileName: String) {
     IAT_EXPOSURE("iat_exposure.onnx"),
     ADAPTIVE_3DLUT("adaptive_3dlut.onnx"),
     DEPTH_ANYTHING_V2_SMALL("depth_anything_v2_small.onnx"),
+    HVI_CIDNET_GENERALIZATION("hvi_cidnet_generalization.onnx"),
     CODEFORMER_FP16("codeformer_fp16.tflite"),
     MOBILEFACENET_INT8("mobilefacenet_int8.tflite"),
 }
@@ -20,8 +21,10 @@ enum class NeuralModelId(val fileName: String) {
  * NOTA CRÍTICA (PH-02): Modelos com sha256 = "0..." e sizeBytes = 0L são PLACEHOLDERS.
  * ANTES DE RELEASE: executar tools/export_models/export_models.py para cada modelo,
  * hospedar os artefatos reais no Hugging Face (repos listados em repoId), e preencher
- * sha256 e sizeBytes reais no catálogo. URLs de download (downloadUrl) DEVEM apontar
- * para artefatos reais em https://huggingface.co/<repoId>/resolve/main/<fileName>.
+ * sha256 e sizeBytes reais no catálogo. URLs de download (downloadUrl) de modelos
+ * nao empacotados DEVEM apontar para artefatos reais em
+ * https://huggingface.co/<repoId>/resolve/main/<fileName>. Modelos bundledOnly usam
+ * essa URL como origem de atribuicao e nunca baixam em runtime.
  * NUNCA commitar placeholders em build de release.
  */
 data class NeuralModelSpec(
@@ -35,6 +38,11 @@ data class NeuralModelSpec(
     val isEssential: Boolean,
     val format: NeuralModelFormat = NeuralModelFormat.TFLITE,
     val bundledOnly: Boolean = false,
+    val licenseSpdx: String? = null,
+    val attribution: String? = null,
+    val graphNodeCount: Int? = null,
+    val inputShape: String? = null,
+    val outputShape: String? = null,
 ) {
     val fileName: String get() = id.fileName
 }
@@ -128,6 +136,23 @@ object NousModelCatalog {
             isEssential = true,
             bundledOnly = true,
             format = NeuralModelFormat.ONNX,
+        ),
+        NeuralModelSpec(
+            id = NeuralModelId.HVI_CIDNET_GENERALIZATION,
+            title = "HVI-CIDNet Generalization Noturno ONNX",
+            repoId = "Fediory/HVI-CIDNet-Generalization",
+            downloadUrl = "https://huggingface.co/Fediory/HVI-CIDNet-Generalization",
+            sha256 = "448faa61764ef970f50c32ddf7f3ff6e501d471da5108b02346b8511ae9a38df",
+            sizeBytes = 8_032_991L,
+            roleSummary = "Restauracao noturna HVI em proxy proporcional com padding de borda por multiplos de 16, blend conservador e preservacao de altas-luzes, ceu e detalhes existentes.",
+            isEssential = true,
+            bundledOnly = true,
+            format = NeuralModelFormat.ONNX,
+            licenseSpdx = "MIT",
+            attribution = "Copyright (c) 2024 Fediory Feng. Ver assets/models/HVI_CIDNET_ATTRIBUTION.md.",
+            graphNodeCount = 2_953,
+            inputShape = "float32 NCHW [batch, 3, height, width]",
+            outputShape = "float32 NCHW [batch, 3, height, width]",
         ),
         NeuralModelSpec(
             id = NeuralModelId.CODEFORMER_FP16,

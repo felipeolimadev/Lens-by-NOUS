@@ -30,6 +30,7 @@ class DefaultEnhancementRouter(
     private val onnxCodeFormerRunner: OnnxCodeFormerRunner,
     private val onnxDepthEstimatorRunner: OnnxDepthEstimatorRunner,
     private val onnxFaceIdentityValidator: OnnxFaceIdentityValidator,
+    private val onnxNightEnhancerRunner: OnnxNightEnhancerRunner,
 ) : EnhancementRouter {
 
     private val depthBokehProcessor: DepthBokehProcessor by lazy { DepthBokehProcessor() }
@@ -114,11 +115,27 @@ class DefaultEnhancementRouter(
                 isIntentionalLowKeyNight = diagnosis.isIntentionalLowKeyNight,
             )
         }
-        if (nightStrength != null && recipe != null) {
-            // Reuse the already validated AdaptivePhotoNet recipe when available.
-            // This is a conservative exposure-only fallback, not a dedicated night denoiser.
-            result = applyAdaptivePhotoRetouch(result, recipe, nightStrength, width, height)
-            parts += "AdaptivePhotoNet conservative night exposure"
+        if (nightStrength != null) {
+            val hviResult = onnxNightEnhancerRunner.enhance(
+                bitmap = result,
+                strength = nightStrength,
+                protection = NightEnhancementProtection(
+                    isIntentionalLowKeyNight = diagnosis.isIntentionalLowKeyNight,
+                    noiseEstimate = diagnosis.residualNoiseLevel,
+                    skyMask = diagnosis.skyMask,
+                    skinMask = diagnosis.skinMask,
+                ),
+            )
+            if (hviResult != null) {
+                if (hviResult !== result && !result.isRecycled) result.recycle()
+                result = hviResult
+                parts += "ONNX HVI-CIDNet Generalization"
+            } else if (recipe != null) {
+                // Reuse the already validated AdaptivePhotoNet recipe when HVI is unavailable.
+                // This is a conservative exposure-only fallback, not a dedicated night denoiser.
+                result = applyAdaptivePhotoRetouch(result, recipe, nightStrength, width, height)
+                parts += "AdaptivePhotoNet conservative night exposure"
+            }
         } else if (adaptiveOp != null && recipe != null && !diagnosis.isNightScene) {
             result = applyAdaptivePhotoRetouch(result, recipe, adaptiveOp.strength, width, height)
             parts += "AdaptivePhotoNet"

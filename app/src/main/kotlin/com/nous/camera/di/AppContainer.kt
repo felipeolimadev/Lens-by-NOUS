@@ -25,6 +25,8 @@ import com.nous.camera.engine.analyzer.MlKitFaceAnalyzer
 import com.nous.camera.engine.decision.DecisionEngine
 import com.nous.camera.engine.modelhub.HuggingFaceModelRepository
 import com.nous.camera.engine.quality.DefaultQualityValidator
+import com.nous.camera.engine.raw.RawCapturePayloadStore
+import com.nous.camera.engine.raw.HdrPlusRawBurstBitmapProcessor
 import com.nous.camera.engine.router.DefaultEnhancementRouter
 import com.nous.camera.engine.router.AdaptivePhotoNetRunner
 import com.nous.camera.engine.router.LiteRtVdsrDetailRunner
@@ -34,6 +36,7 @@ import com.nous.camera.engine.router.OnnxCodeFormerRunner
 import com.nous.camera.engine.router.OnnxDepthEstimatorRunner
 import com.nous.camera.engine.router.OnnxFaceIdentityValidator
 import com.nous.camera.engine.router.OnnxIatExposureRunner
+import com.nous.camera.engine.router.OnnxNightEnhancerRunner
 import com.nous.camera.engine.router.OnnxTextureSynthesisRunner
 import com.nous.camera.feature.camera.CameraViewModel
 import com.nous.camera.feature.reveal.RevealViewModel
@@ -70,6 +73,14 @@ class AppContainer(context: Context) {
     val mediaSaver: MediaSaver
         get() = mediaStorePhotoSaver
 
+    val rawCapturePayloadStore: RawCapturePayloadStore by lazy {
+        RawCapturePayloadStore()
+    }
+
+    val rawBurstBitmapProcessor: HdrPlusRawBurstBitmapProcessor by lazy {
+        HdrPlusRawBurstBitmapProcessor(appContext)
+    }
+
     val modelDownloadRepository: HuggingFaceModelRepository by lazy {
         HuggingFaceModelRepository(
             context = appContext,
@@ -80,6 +91,7 @@ class AppContainer(context: Context) {
                     NeuralModelId.VDSR_DETAIL_FP16 -> vdsrRunner.invalidateLoadedModel()
                     NeuralModelId.U2NET_MATTING_FP16 -> subjectSegmenter.invalidateLoadedModel()
                     NeuralModelId.IAT_EXPOSURE -> onnxIatExposureRunner.invalidateLoadedModel()
+                    NeuralModelId.HVI_CIDNET_GENERALIZATION -> onnxNightEnhancerRunner.invalidateLoadedModel()
                     NeuralModelId.ADAPTIVE_3DLUT -> onnxAdaptive3dLutRunner.invalidateLoadedModel()
                     NeuralModelId.DEPTH_ANYTHING_V2_SMALL -> onnxDepthEstimatorRunner.invalidateLoadedModel()
                     NeuralModelId.CODEFORMER_FP16 -> onnxCodeFormerRunner.invalidateLoadedModel()
@@ -121,7 +133,9 @@ class AppContainer(context: Context) {
     }
 
     val decisionEngine: DecisionEngine by lazy {
-        DecisionEngine()
+        DecisionEngine(
+            nightRestorationAvailable = { onnxNightEnhancerRunner.isAvailable() },
+        )
     }
 
     val zeroDceRunner: LiteRtZeroDceRunner by lazy {
@@ -146,6 +160,23 @@ class AppContainer(context: Context) {
         OnnxIatExposureRunner(
             resolveModelPath = {
                 modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.IAT_EXPOSURE)
+            },
+        )
+    }
+
+    val onnxNightEnhancerRunner: OnnxNightEnhancerRunner by lazy {
+        OnnxNightEnhancerRunner(
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.HVI_CIDNET_GENERALIZATION)
+            },
+            assetAvailable = {
+                appContext.assets.list("models").orEmpty()
+                    .contains(NeuralModelId.HVI_CIDNET_GENERALIZATION.fileName)
+            },
+            ensureModelPath = {
+                modelDownloadRepository.ensureBundledModelAvailable(
+                    NeuralModelId.HVI_CIDNET_GENERALIZATION,
+                )
             },
         )
     }
@@ -200,6 +231,7 @@ class AppContainer(context: Context) {
             onnxCodeFormerRunner = onnxCodeFormerRunner,
             onnxDepthEstimatorRunner = onnxDepthEstimatorRunner,
             onnxFaceIdentityValidator = onnxFaceIdentityValidator,
+            onnxNightEnhancerRunner = onnxNightEnhancerRunner,
         )
     }
 
@@ -213,6 +245,7 @@ class AppContainer(context: Context) {
             decisionEngine = decisionEngine,
             enhancementRouter = enhancementRouter,
             qualityValidator = qualityValidator,
+            rawBurstProcessor = rawBurstBitmapProcessor,
         )
     }
 
@@ -236,6 +269,7 @@ class AppContainer(context: Context) {
         RevealViewModel(
             sourceUriString = sourceUriString,
             isImported = isImported,
+            rawCapturePayloadStore = rawCapturePayloadStore,
             mediaLoader = mediaLoader,
             mediaSaver = mediaSaver,
             orchestrator = orchestrator,

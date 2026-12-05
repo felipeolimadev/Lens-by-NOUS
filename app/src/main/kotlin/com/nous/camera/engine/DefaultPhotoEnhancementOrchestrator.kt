@@ -9,6 +9,10 @@ import com.nous.camera.core.model.pipeline.PhotoEnhancementOrchestrator
 import com.nous.camera.core.model.pipeline.ProcessingStage
 import com.nous.camera.core.model.pipeline.QualityValidator
 import com.nous.camera.engine.decision.DecisionEngine
+import com.nous.camera.engine.raw.RawBurstBitmapProcessor
+import com.nous.camera.engine.raw.RawBurstCaptureController
+import com.nous.camera.engine.raw.RawBurstProcessingContract
+import com.nous.camera.engine.raw.RawCaptureSupport
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -18,66 +22,164 @@ import kotlinx.coroutines.withContext
  * End-to-end 4-stage computational photography orchestrator connecting
  * [ImageAnalyzer] -> [DecisionEngine] -> [EnhancementRouter] -> [QualityValidator].
  */
+interface RawAwarePhotoEnhancementOrchestrator {
+    suspend fun enhanceWithRaw(
+        nativeOriginal: Bitmap,
+        previewOriginal: Bitmap,
+        rawCapturePayload: RawBurstCaptureController.RawCapturePayload,
+        onStageChanged: (ProcessingStage) -> Unit = {},
+    ): EnhancementResult
+}
+
 class DefaultPhotoEnhancementOrchestrator(
     private val imageAnalyzer: ImageAnalyzer,
     private val decisionEngine: DecisionEngine,
     private val enhancementRouter: EnhancementRouter,
     private val qualityValidator: QualityValidator,
-) : PhotoEnhancementOrchestrator {
+    private val rawBurstProcessor: RawBurstBitmapProcessor? = null,
+) : PhotoEnhancementOrchestrator, RawAwarePhotoEnhancementOrchestrator {
 
     override suspend fun enhance(
         nativeOriginal: Bitmap,
         previewOriginal: Bitmap,
         onStageChanged: (ProcessingStage) -> Unit,
+    ): EnhancementResult = enhanceInternal(nativeOriginal, previewOriginal, onStageChanged, null)
+
+    override suspend fun enhanceWithRaw(
+        nativeOriginal: Bitmap,
+        previewOriginal: Bitmap,
+        rawCapturePayload: RawBurstCaptureController.RawCapturePayload,
+        onStageChanged: (ProcessingStage) -> Unit,
+    ): EnhancementResult = enhanceInternal(nativeOriginal, previewOriginal, onStageChanged, rawCapturePayload)
+
+    private suspend fun enhanceInternal(
+        nativeOriginal: Bitmap,
+        previewOriginal: Bitmap,
+        onStageChanged: (ProcessingStage) -> Unit,
+        rawCapturePayload: RawBurstCaptureController.RawCapturePayload?,
     ): EnhancementResult = withContext(Dispatchers.Default) {
         val totalStartMs = SystemClock.elapsedRealtime()
 
         onStageChanged(ProcessingStage.ANALYZING)
-        val analyzedDiagnosis = imageAnalyzer.analyze(previewOriginal).copy(
+        val jpegDiagnosis = imageAnalyzer.analyze(previewOriginal).copy(
             width = nativeOriginal.width,
             height = nativeOriginal.height,
+            hasRawBurst = false,
         )
 
-        val plan = decisionEngine.createPlan(analyzedDiagnosis)
+        var ownedRawBitmap: Bitmap? = null
+        var ownedRawPreview: Bitmap? = null
+        var routerOutput: com.nous.camera.core.model.pipeline.RouterOutput? = null
+        var validation: com.nous.camera.core.model.pipeline.QualityValidationOutput? = null
+        try {
+            val rawResult = if (
+                rawCapturePayload != null &&
+                rawBurstProcessor != null &&
+                RawCaptureSupport.isSceneEligible(jpegDiagnosis.sceneProfile) &&
+                RawBurstProcessingContract.isEligible(
+                    payload = rawCapturePayload,
+                    jpegUri = rawCapturePayload.jpegUri,
+                    jpegWidth = nativeOriginal.width,
+                    jpegHeight = nativeOriginal.height,
+                )
+            ) {
+                runCatching {
+                    rawBurstProcessor.process(
+                        jpegUri = rawCapturePayload.jpegUri,
+                        jpegBitmap = nativeOriginal,
+                        payload = rawCapturePayload,
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
 
-        onStageChanged(ProcessingStage.ENHANCING)
-        val routerOutput = enhancementRouter.process(
-            nativeBitmap = nativeOriginal,
-            diagnosis = analyzedDiagnosis,
-            plan = plan,
-        )
+            val analyzedDiagnosis = if (rawResult != null) {
+                ownedRawBitmap = rawResult.bitmap
+                val rawPreview = Bitmap.createScaledBitmap(
+                    rawResult.bitmap,
+                    previewOriginal.width.coerceAtLeast(1),
+                    previewOriginal.height.coerceAtLeast(1),
+                    true,
+                )
+                ownedRawPreview = rawPreview
+                val rawDiagnosis = imageAnalyzer.analyze(rawPreview).copy(
+                    width = nativeOriginal.width,
+                    height = nativeOriginal.height,
+                    hasRawBurst = true,
+                )
+                if (RawCaptureSupport.isSceneEligible(rawDiagnosis.sceneProfile)) {
+                    rawDiagnosis
+                } else {
+                    ownedRawBitmap.recycle()
+                    ownedRawBitmap = null
+                    jpegDiagnosis
+                }
+            } else {
+                jpegDiagnosis
+            }
 
-        onStageChanged(ProcessingStage.VALIDATING)
-        val elapsedBeforeValidation = (SystemClock.elapsedRealtime() - totalStartMs).coerceAtLeast(1L)
-        val validation = qualityValidator.validate(
-            originalBitmap = nativeOriginal,
-            candidateBitmap = routerOutput.enhancedBitmap,
-            diagnosis = analyzedDiagnosis,
-            plan = plan,
-            activeAccelerator = routerOutput.activeAccelerator,
-            totalProcessingMs = elapsedBeforeValidation,
-        )
+            ownedRawPreview?.recycle()
+            ownedRawPreview = null
 
-        val enhancedPreview = if (plan.isAlreadyBalanced || plan.operations.isEmpty()) {
-            previewOriginal.copy(Bitmap.Config.ARGB_8888, false)
-        } else {
-            Bitmap.createScaledBitmap(
-                validation.validatedBitmap,
-                previewOriginal.width.coerceAtLeast(1),
-                previewOriginal.height.coerceAtLeast(1),
-                true,
+            val plan = decisionEngine.createPlan(analyzedDiagnosis)
+
+            onStageChanged(ProcessingStage.ENHANCING)
+            val currentRouterOutput = enhancementRouter.process(
+                nativeBitmap = ownedRawBitmap ?: nativeOriginal,
+                diagnosis = analyzedDiagnosis,
+                plan = plan,
             )
-        }
+            routerOutput = currentRouterOutput
 
-        EnhancementResult(
-            diagnosis = analyzedDiagnosis,
-            plan = plan,
-            qualityReport = validation.report,
-            originalPreview = previewOriginal,
-            enhancedPreview = enhancedPreview,
-            nativeOriginal = nativeOriginal,
-            nativeEnhanced = validation.validatedBitmap,
-        )
+            onStageChanged(ProcessingStage.VALIDATING)
+            val elapsedBeforeValidation = (SystemClock.elapsedRealtime() - totalStartMs).coerceAtLeast(1L)
+            val activeAccelerator = listOfNotNull(
+                rawResult?.acceleratorLabel?.takeIf { analyzedDiagnosis.hasRawBurst },
+                currentRouterOutput.activeAccelerator,
+            ).joinToString(" + ")
+            val currentValidation = qualityValidator.validate(
+                originalBitmap = nativeOriginal,
+                candidateBitmap = currentRouterOutput.enhancedBitmap,
+                diagnosis = analyzedDiagnosis,
+                plan = plan,
+                activeAccelerator = activeAccelerator,
+                totalProcessingMs = elapsedBeforeValidation,
+            )
+            validation = currentValidation
+
+            val enhancedPreview = if (plan.isAlreadyBalanced || plan.operations.isEmpty()) {
+                previewOriginal.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                Bitmap.createScaledBitmap(
+                    currentValidation.validatedBitmap,
+                    previewOriginal.width.coerceAtLeast(1),
+                    previewOriginal.height.coerceAtLeast(1),
+                    true,
+                )
+            }
+
+            EnhancementResult(
+                diagnosis = analyzedDiagnosis,
+                plan = plan,
+                qualityReport = currentValidation.report,
+                originalPreview = previewOriginal,
+                enhancedPreview = enhancedPreview,
+                nativeOriginal = nativeOriginal,
+                nativeEnhanced = currentValidation.validatedBitmap,
+            )
+        } finally {
+            ownedRawPreview?.let { if (!it.isRecycled) it.recycle() }
+            ownedRawBitmap?.let { bitmap ->
+                if (
+                    bitmap !== routerOutput?.enhancedBitmap &&
+                    bitmap !== validation?.validatedBitmap &&
+                    !bitmap.isRecycled
+                ) {
+                    bitmap.recycle()
+                }
+            }
+        }
     }
 
     override fun blendForExport(

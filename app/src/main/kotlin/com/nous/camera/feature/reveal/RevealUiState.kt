@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.nous.camera.core.designsystem.components.CompareMode
 import com.nous.camera.core.model.EnhancementResult
 import com.nous.camera.core.model.pipeline.ProcessingStage
+import com.nous.camera.engine.raw.RawBurstCaptureController
 
 /**
  * Evento único de feedback exibido em Snackbar não bloqueante após salvamento ou falha.
@@ -31,6 +32,7 @@ sealed interface RevealUiState {
         val isSaving: Boolean = false,
         val hasSaved: Boolean = false,
         val snackbarEvent: RevealSnackbarEvent? = null,
+        val rawCapturePayload: RawBurstCaptureController.RawCapturePayload? = null,
     ) : RevealUiState
 
     data class Error(

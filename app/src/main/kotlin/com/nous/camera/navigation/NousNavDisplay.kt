@@ -139,6 +139,7 @@ fun NousNavDisplay(
                     )
                     CameraScreen(
                         viewModel = cameraViewModel,
+                        rawCapturePayloadStore = appContainer.rawCapturePayloadStore,
                         onPhotoReadyForReveal = { uri, isImported ->
                             backStack.add(
                                 NousRoute.RevealRoute(

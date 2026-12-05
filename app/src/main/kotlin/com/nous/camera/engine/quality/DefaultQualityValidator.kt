@@ -428,11 +428,18 @@ class DefaultQualityValidator(
             candLuma[i] = PurePixelMetrics.rec709Luminance(candArgb[i])
         }
 
-        val origBlurred = gaussianBlur(origLuma, width, height, sigma = 4.0f)
-        val candBlurred = gaussianBlur(candLuma, width, height, sigma = 4.0f)
+        val origBlurred = gaussianBlur(origLuma, width, height, sigma = LF_SSIM_GAUSSIAN_SIGMA)
+        val candBlurred = gaussianBlur(candLuma, width, height, sigma = LF_SSIM_GAUSSIAN_SIGMA)
 
         return computeSsimOnLuma(origBlurred, candBlurred, width, height)
     }
+
+    internal fun computeLfSsimForTesting(
+        origArgb: IntArray,
+        candArgb: IntArray,
+        width: Int,
+        height: Int,
+    ): Float = computeLfSsim(origArgb, candArgb, width, height)
 
     private fun gaussianBlur(
         input: FloatArray,
@@ -607,7 +614,7 @@ class DefaultQualityValidator(
         }
 
         if (checkedCount == 0) return Pair(true, 1.0f)
-        return Pair(minSimilarity >= FACE_IDENTITY_THRESHOLD, minSimilarity)
+        return Pair(isFaceIdentityPreserved(minSimilarity), minSimilarity)
     }
 
     private fun extract256ProxyPair(original: Bitmap, candidate: Bitmap): ProxyPair {
@@ -643,9 +650,13 @@ class DefaultQualityValidator(
 
     companion object {
         private const val SSIM_PROXY_MAX_SIDE = 256
+        const val LF_SSIM_GAUSSIAN_SIGMA = 4.0f
         const val LF_SSIM_THRESHOLD = 0.85f
         const val FACE_IDENTITY_THRESHOLD = 0.85f
         const val SHARPNESS_BOOST_MIN = 0.05f
         const val SHARPNESS_HALO_MAX = 0.10f
+
+        internal fun isFaceIdentityPreserved(cosineSimilarity: Float): Boolean =
+            cosineSimilarity >= FACE_IDENTITY_THRESHOLD
     }
 }

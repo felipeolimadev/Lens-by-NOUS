@@ -5,11 +5,12 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
- * Memory-bounded temporal merge for Camera2 RAW_SENSOR buffers.
+ * Memory-bounded Bayer-domain merge for Camera2 RAW_SENSOR buffers.
  *
- * This is a first-stage Bayer-domain merge, not a full HDR+ implementation: it does not
- * geometrically align frames or perform frequency-domain Wiener filtering. It uses the
- * gyro-stablest frame as a motion fallback and a robust temporal median for static pixels.
+ * The native path performs coarse-to-fine geometric alignment with quarter-pixel refinement,
+ * tile-local motion rejection, and frequency-domain Wiener fusion with a Hann window. It stops
+ * at planar Bayer by design. Demosaic, camera AWB/CCM, and exposure fusion remain explicit Kotlin
+ * stages so camera metadata and the Kotlin fallback stay available when native processing fails.
  */
 class HdrPlusBurstMerger {
     private val nativeAvailable = runCatching { System.loadLibrary("nous_hdrplus") }.isSuccess
@@ -59,6 +60,19 @@ class HdrPlusBurstMerger {
             )
         },
     )
+
+    /** Stable post-merge boundary for the capture owner, independent of CameraX. */
+    fun mergeToLinearRgb(
+        frames: List<RawBurstCaptureController.RawFrame>,
+        awb: AwbGains = AwbGains.IDENTITY,
+        ccm: ColorCorrectionMatrix = ColorCorrectionMatrix.IDENTITY,
+    ): LinearRgbFrame = LinearRgbFrame.fromLinearRaw(mergeCaptured(frames)).applyAwbAndCcm(awb, ccm)
+
+    fun mergeToExposureFusedRgb(
+        frames: List<RawBurstCaptureController.RawFrame>,
+        awb: AwbGains = AwbGains.IDENTITY,
+        ccm: ColorCorrectionMatrix = ColorCorrectionMatrix.IDENTITY,
+    ): LinearRgbFrame = LaplacianExposureFusion.fuse(mergeToLinearRgb(frames, awb, ccm))
 
     /**
      * Merge a short RAW burst. A temporal outlier is treated as motion and replaced with the

@@ -64,6 +64,31 @@ class HuggingFaceModelRepository(
         val target = modelFile(spec)
         return if (isValidInstalledFile(target, spec)) target.absolutePath else null
     }
+
+    /**
+     * Makes a packaged model available for a first offline inference without
+     * requiring the Settings screen or any network access.
+     */
+    suspend fun ensureBundledModelAvailable(id: NeuralModelId): String? {
+        val spec = NousModelCatalog.specFor(id)
+        return mutexFor(id).withLock {
+            val target = modelFile(spec)
+            if (isValidInstalledFile(target, spec)) {
+                updateItemState(id, ModelInstallState.Installed(target.absolutePath, target.length()))
+                return@withLock target.absolutePath
+            }
+            withContext(Dispatchers.IO) {
+                val installed = runCatching { installBundledModel(spec) }.getOrDefault(false)
+                if (!installed || !isValidInstalledFile(target, spec)) {
+                    null
+                } else {
+                    updateItemState(id, ModelInstallState.Installed(target.absolutePath, target.length()))
+                    target.absolutePath
+                }
+            }
+        }
+    }
+
     override suspend fun downloadModel(id: NeuralModelId) {
         val spec = NousModelCatalog.specFor(id)
         mutexFor(id).withLock {

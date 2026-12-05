@@ -144,7 +144,45 @@ class DecisionEngineTest {
     }
 
     @Test
-    fun nightSceneWithRawBurstFlagStillSkipsMergeUntilPayloadIsWired() {
+    fun nightSceneWithoutAdaptiveRecipe_usesHviWhenCapabilityIsAvailable() {
+        val hviEngine = DecisionEngine(nightRestorationAvailable = { true })
+        val night = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
+            meanLuminance = 0.24f,
+            isNightScene = true,
+            nightConfidence = 0.82f,
+            adaptivePhotoRecipe = null,
+            sceneProfile = SceneProfile.LOW_LIGHT,
+        )
+
+        val plan = hviEngine.createPlan(night)
+
+        assertThat(plan.operations.map { it.type }).contains(OperationType.NIGHT_RESTORATION)
+        assertThat(plan.operations.first { it.type == OperationType.NIGHT_RESTORATION }.rationale)
+            .contains("HVI-CIDNet")
+        assertAuditTrailComplete(plan)
+    }
+
+    @Test
+    fun intentionalLowKeyNight_neverSelectsHviEvenWhenCapabilityIsAvailable() {
+        val hviEngine = DecisionEngine(nightRestorationAvailable = { true })
+        val lowKeyNight = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
+            meanLuminance = 0.14f,
+            shadowClipRatio = 0.58f,
+            p95Luminance = 0.86f,
+            isIntentionalLowKeyNight = true,
+            isNightScene = true,
+            sceneProfile = SceneProfile.LOW_KEY_NIGHT,
+        )
+
+        val plan = hviEngine.createPlan(lowKeyNight)
+
+        assertThat(plan.operations.map { it.type }).doesNotContain(OperationType.NIGHT_RESTORATION)
+        assertThat(plan.skipped.map { it.type }).contains(OperationType.NIGHT_RESTORATION)
+        assertAuditTrailComplete(plan)
+    }
+
+    @Test
+    fun nightSceneWithValidatedRawBurstSelectsMergeBeforeNightRestoration() {
         val night = FakeImageAnalyzer.defaultBalancedDiagnosis().copy(
             meanLuminance = 0.22f,
             isNightScene = true,
@@ -157,10 +195,8 @@ class DecisionEngineTest {
         val plan = engine.createPlan(night)
         val operationTypes = plan.operations.map { it.type }
 
-        assertThat(operationTypes).doesNotContain(OperationType.RAW_HDR_MERGE)
-        assertThat(plan.skipped.map { it.type }).contains(OperationType.RAW_HDR_MERGE)
-        assertThat(plan.skipped.first { it.type == OperationType.RAW_HDR_MERGE }.reason)
-            .contains("sem conexao CameraX com o roteador")
+        assertThat(operationTypes).contains(OperationType.RAW_HDR_MERGE)
+        assertThat(plan.skipped.map { it.type }).doesNotContain(OperationType.RAW_HDR_MERGE)
         assertAuditTrailComplete(plan)
     }
 

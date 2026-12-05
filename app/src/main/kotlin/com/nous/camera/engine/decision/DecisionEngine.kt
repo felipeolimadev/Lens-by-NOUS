@@ -77,16 +77,18 @@ data class DecisionCalibrationConfig(
  */
 class DecisionEngine(
     private val config: DecisionCalibrationConfig = DecisionCalibrationConfig(),
+    private val nightRestorationAvailable: () -> Boolean = { false },
 ) {
     fun createPlan(diagnosis: ImageDiagnosis): EnhancementPlan {
         val operations = mutableListOf<PlannedOperation>()
         val skipped = mutableListOf<SkippedOperation>()
 
         if (diagnosis.isNightScene && !diagnosis.isIntentionalLowKeyNight) {
+            addRawBurstOperationIfAvailable(diagnosis, operations)
             return createNightScenePlan(diagnosis, operations, skipped)
         }
 
-        if (isAlreadyBalanced(diagnosis)) {
+        if (isAlreadyBalanced(diagnosis) && !diagnosis.hasRawBurst) {
             skipped += allSkipped("Fotografia já equilibrada em exposição, contraste e cor.")
             return EnhancementPlan(
                 sceneProfile = diagnosis.sceneProfile,
@@ -98,10 +100,13 @@ class DecisionEngine(
         }
 
         if (diagnosis.isIntentionalLowKeyNight) {
+            addRawBurstOperationIfAvailable(diagnosis, operations)
             return createLowKeyNightPlan(diagnosis, operations, skipped)
         }
 
         // ---- NOUS Photonic 2.0 activation rules ----
+
+        addRawBurstOperationIfAvailable(diagnosis, operations)
 
         // 1. EXPOSURE_AND_CCM_RECOVERY (recuperação de exposição e matriz de cor)
         val minFace = diagnosis.minFaceLuminance
@@ -366,11 +371,19 @@ class DecisionEngine(
         operations: MutableList<PlannedOperation>,
         skipped: MutableList<SkippedOperation>,
     ): EnhancementPlan {
-        if (diagnosis.adaptivePhotoRecipe != null) {
+        val hviAvailable = runCatching { nightRestorationAvailable() }.getOrDefault(false)
+        if (hviAvailable || diagnosis.adaptivePhotoRecipe != null) {
             operations += PlannedOperation(
                 type = OperationType.NIGHT_RESTORATION,
                 strength = diagnosis.nightConfidence.coerceIn(0.25f, 0.65f),
-                rationale = "Aplica a receita local disponivel com intensidade limitada pela confianca noturna.",
+                rationale = when {
+                    hviAvailable && diagnosis.adaptivePhotoRecipe != null ->
+                        "Aplica HVI-CIDNet local com intensidade limitada pela confianca noturna; receita AdaptivePhotoNet permanece como fallback."
+                    hviAvailable ->
+                        "Aplica HVI-CIDNet local com intensidade limitada pela confianca noturna, sem depender de receita AdaptivePhotoNet."
+                    else ->
+                        "Aplica a receita local disponivel com intensidade limitada pela confianca noturna."
+                },
             )
         }
         if (diagnosis.highlightClipRatio >= config.sCurveMinHighlightClip || diagnosis.faces.isNotEmpty()) {
@@ -393,7 +406,11 @@ class DecisionEngine(
                     } else {
                         "Ruido residual abaixo do limiar e modelo NAFNet nao disponivel."
                     }
-                    OperationType.NIGHT_RESTORATION -> "Sem receita local compativel; restauracao neural noturna dispensada."
+                    OperationType.NIGHT_RESTORATION -> if (!hviAvailable && diagnosis.adaptivePhotoRecipe == null) {
+                        "HVI-CIDNet e receita AdaptivePhotoNet indisponiveis; restauracao neural noturna dispensada."
+                    } else {
+                        "Sem capacidade local compativel; restauracao neural noturna dispensada."
+                    }
                     OperationType.HIGHLIGHT_AND_SKIN_GUARD -> "Sem clipping ou rosto detectado para protecao adicional."
                     else -> "Dispensada na rota noturna para evitar amplificacao de ruido ou alteracao global da cena."
                 }
@@ -512,10 +529,12 @@ class DecisionEngine(
             "Desfoque optico dispensado em cena noturna low-key para preservar a atmosfera original.",
         )
 
-        skipped += SkippedOperation(
-            OperationType.RAW_HDR_MERGE,
-            RAW_BURST_UNAVAILABLE_REASON,
-        )
+        if (!diagnosis.hasRawBurst) {
+            skipped += SkippedOperation(
+                OperationType.RAW_HDR_MERGE,
+                RAW_BURST_UNAVAILABLE_REASON,
+            )
+        }
         skipped += SkippedOperation(
             OperationType.RESIDUAL_DENOISE,
             if (diagnosis.residualNoiseLevel >= config.nightResidualNoiseThreshold) {
@@ -605,6 +624,19 @@ class DecisionEngine(
             needs >= 2 -> 0.80f
             needs == 1 -> 0.55f
             else -> 0.35f
+        }
+    }
+
+    private fun addRawBurstOperationIfAvailable(
+        diagnosis: ImageDiagnosis,
+        operations: MutableList<PlannedOperation>,
+    ) {
+        if (diagnosis.hasRawBurst && operations.none { it.type == OperationType.RAW_HDR_MERGE }) {
+            operations += PlannedOperation(
+                type = OperationType.RAW_HDR_MERGE,
+                strength = 1f,
+                rationale = "Burst RAW validado para o mesmo JPEG, geometria, orientacao e movimento compativeis.",
+            )
         }
     }
 

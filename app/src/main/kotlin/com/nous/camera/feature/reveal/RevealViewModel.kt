@@ -13,6 +13,9 @@ import com.nous.camera.core.model.repository.MediaLoader
 import com.nous.camera.core.model.repository.MediaSaver
 import com.nous.camera.core.model.repository.PhotoRepository
 import com.nous.camera.core.model.repository.PreferencesRepository
+import com.nous.camera.engine.RawAwarePhotoEnhancementOrchestrator
+import com.nous.camera.engine.raw.RawBurstCaptureController
+import com.nous.camera.engine.raw.RawCapturePayloadStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +34,7 @@ import kotlinx.coroutines.withContext
 class RevealViewModel(
     private val sourceUriString: String,
     val isImported: Boolean,
+    private val rawCapturePayloadStore: RawCapturePayloadStore,
     private val mediaLoader: MediaLoader,
     private val mediaSaver: MediaSaver,
     private val orchestrator: PhotoEnhancementOrchestrator,
@@ -44,6 +48,8 @@ class RevealViewModel(
     val uiState: StateFlow<RevealUiState> = _uiState.asStateFlow()
 
     private var enhanceJob: Job? = null
+    private val rawCapturePayload: RawBurstCaptureController.RawCapturePayload? =
+        if (isImported) null else rawCapturePayloadStore.take(sourceUriString)
 
     init {
         startEnhancement()
@@ -213,10 +219,7 @@ class RevealViewModel(
                 )
 
                 val prefs = preferencesRepository.preferences.first()
-                val result = orchestrator.enhance(
-                    nativeOriginal = buffers.nativeBitmap,
-                    previewOriginal = buffers.previewBitmap,
-                ) { stage ->
+                val onStageChanged: (ProcessingStage) -> Unit = { stage ->
                     _uiState.update { current ->
                         if (current is RevealUiState.Processing) {
                             current.copy(stage = stage)
@@ -224,6 +227,22 @@ class RevealViewModel(
                             current
                         }
                     }
+                }
+                val result = if (
+                    rawCapturePayload != null && orchestrator is RawAwarePhotoEnhancementOrchestrator
+                ) {
+                    orchestrator.enhanceWithRaw(
+                        nativeOriginal = buffers.nativeBitmap,
+                        previewOriginal = buffers.previewBitmap,
+                        rawCapturePayload = rawCapturePayload,
+                        onStageChanged = onStageChanged,
+                    )
+                } else {
+                    orchestrator.enhance(
+                        nativeOriginal = buffers.nativeBitmap,
+                        previewOriginal = buffers.previewBitmap,
+                        onStageChanged = onStageChanged,
+                    )
                 }
 
                 runCatching {
@@ -237,6 +256,7 @@ class RevealViewModel(
                 _uiState.value = RevealUiState.Loaded(
                     result = result,
                     intensityPercent = prefs.defaultIntensity.percent.coerceIn(0, 100),
+                    rawCapturePayload = rawCapturePayload,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled

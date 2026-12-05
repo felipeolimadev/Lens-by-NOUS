@@ -6,9 +6,11 @@ import com.nous.camera.core.model.NormalizedRect
 import com.nous.camera.engine.analyzer.PurePixelMetrics
 import com.nous.camera.engine.router.CurveParameterMaps
 import com.nous.camera.engine.router.NativeResolutionProcessor
+import com.nous.camera.engine.router.OnnxFaceIdentityValidator
 import com.nous.camera.engine.router.PureLabClahe
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.sqrt
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -82,6 +84,51 @@ class QualityValidatorTest {
         assertThat(healthy).isEqualTo(1.0f)
         assertThat(lowSsim).isLessThan(0.85f)
         assertThat(clipped).isLessThan(0.85f)
+    }
+
+    @Test
+    fun qualityGate_regressionLocksLfSsimBlurAndFaceIdentityThreshold() {
+        assertThat(DefaultQualityValidator.LF_SSIM_GAUSSIAN_SIGMA).isEqualTo(4.0f)
+        assertThat(DefaultQualityValidator.LF_SSIM_THRESHOLD).isEqualTo(0.85f)
+        assertThat(DefaultQualityValidator.FACE_IDENTITY_THRESHOLD).isEqualTo(0.85f)
+
+        val width = 64
+        val height = 64
+        val original = IntArray(width * height) { 0xFF808080.toInt() }
+        val highFrequencyCandidate = IntArray(width * height) { index ->
+            val checker = ((index % width) + (index / width)) % 2 == 0
+            if (checker) 0xFF404040.toInt() else 0xFFC0C0C0.toInt()
+        }
+        val lowFrequencySimilarity = DefaultQualityValidator(null).computeLfSsimForTesting(
+            original,
+            highFrequencyCandidate,
+            width,
+            height,
+        )
+        assertThat(lowFrequencySimilarity).isAtLeast(DefaultQualityValidator.LF_SSIM_THRESHOLD)
+
+        val identityValidator = OnnxFaceIdentityValidator { null }
+        try {
+            val reference = floatArrayOf(1f, 0f)
+            val atThreshold = floatArrayOf(0.85f, sqrt(1f - 0.85f * 0.85f))
+            val belowThreshold = floatArrayOf(0.849f, sqrt(1f - 0.849f * 0.849f))
+
+            assertThat(identityValidator.cosineSimilarity(reference, atThreshold))
+                .isWithin(0.0001f)
+                .of(0.85f)
+            assertThat(
+                DefaultQualityValidator.isFaceIdentityPreserved(
+                    identityValidator.cosineSimilarity(reference, atThreshold),
+                ),
+            ).isTrue()
+            assertThat(
+                DefaultQualityValidator.isFaceIdentityPreserved(
+                    identityValidator.cosineSimilarity(reference, belowThreshold),
+                ),
+            ).isFalse()
+        } finally {
+            identityValidator.close()
+        }
     }
 
     @Test

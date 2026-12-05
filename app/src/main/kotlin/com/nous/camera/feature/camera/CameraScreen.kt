@@ -8,6 +8,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.SystemClock
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.provider.Settings
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,6 +24,9 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -72,6 +79,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -118,9 +126,15 @@ import com.nous.camera.core.model.LiveSceneHint
 import com.nous.camera.core.model.NormalizedRect
 import com.nous.camera.core.model.PhotoRecord
 import com.nous.camera.core.model.SceneProfile
+import com.nous.camera.engine.raw.RawBurstCaptureController
+import com.nous.camera.engine.raw.RawCaptureSupport
+import com.nous.camera.engine.raw.RawCapturePayloadStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.nio.ByteBuffer
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -131,9 +145,11 @@ import kotlin.math.roundToInt
  * Tela principal do visor óptico (CameraScreen) integrada ao CameraX,
  * diagnóstico ao vivo em 4 fps e importação via Photo Picker.
  */
+@OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
+    rawCapturePayloadStore: RawCapturePayloadStore,
     onPhotoReadyForReveal: (uri: String, isImported: Boolean) -> Unit,
     onOpenRoll: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -206,18 +222,26 @@ fun CameraScreen(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val captureExecutor = remember { Executors.newSingleThreadExecutor() }
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+    val captureScope = rememberCoroutineScope()
+    val rawCaptureController = remember(context) { RawBurstCaptureController(context) }
 
     var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var boundCameraId by remember { mutableStateOf<String?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    val latestJpegCaptureMetadata = remember {
+        AtomicReference<RawBurstCaptureController.JpegCaptureMetadata?>(null)
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             runCatching { boundProvider?.unbindAll() }
             boundCamera = null
+            boundCameraId = null
             imageCapture = null
             analysisExecutor.shutdown()
             captureExecutor.shutdown()
+            rawCaptureController.close()
         }
     }
 
@@ -263,10 +287,34 @@ fun CameraScreen(
             .build()
             .also { it.surfaceProvider = previewView.surfaceProvider }
 
-        val captureUseCase = ImageCapture.Builder()
+        val captureUseCaseBuilder = ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             .setFlashMode(activeFlashMode.toCameraXFlashMode())
-            .build()
+        Camera2Interop.Extender(captureUseCaseBuilder)
+            .setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(
+                    session: CameraCaptureSession,
+                    request: CaptureRequest,
+                    result: TotalCaptureResult,
+                ) {
+                    val isStillCapture = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) ==
+                        CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
+                    if (!isStillCapture) return
+                    val sensorTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+                    val exposureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return
+                    val sensitivityIso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: return
+                    val flashFired = result.get(CaptureResult.FLASH_STATE) == CaptureResult.FLASH_STATE_FIRED
+                    latestJpegCaptureMetadata.set(
+                        RawBurstCaptureController.JpegCaptureMetadata(
+                            sensorTimestampNs = sensorTimestampNs,
+                            exposureTimeNs = exposureTimeNs,
+                            sensitivityIso = sensitivityIso,
+                            flashFired = flashFired,
+                        ),
+                    )
+                }
+            })
+        val captureUseCase = captureUseCaseBuilder.build()
 
         val analysisUseCase = ImageAnalysis.Builder()
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -359,6 +407,7 @@ fun CameraScreen(
                 analysisUseCase,
             )
             boundCamera = camera
+            boundCameraId = Camera2CameraInfo.from(camera.cameraInfo).cameraId
             imageCapture = captureUseCase
 
             val exposureState = camera.cameraInfo.exposureState
@@ -371,6 +420,7 @@ fun CameraScreen(
             }
         } catch (error: Throwable) {
             boundCamera = null
+            boundCameraId = null
             imageCapture = null
             viewModel.onHardwareError(
                 error.message ?: "A câmera pode estar em uso por outro aplicativo.",
@@ -382,6 +432,7 @@ fun CameraScreen(
         onDispose {
             if (activeLensFacing == null) {
                 boundCamera = null
+                boundCameraId = null
                 imageCapture = null
             }
         }
@@ -440,9 +491,15 @@ fun CameraScreen(
         onDismissCaptureError = viewModel::onDismissCaptureError,
         onShutterClick = {
             val capture = imageCapture
-            if (capture == null || uiState !is CameraUiState.Ready) {
+            val readyUiState = uiState as? CameraUiState.Ready ?: return@CameraScreenContent
+            if (capture == null) {
                 return@CameraScreenContent
             }
+            val expectedCameraId = boundCameraId
+            latestJpegCaptureMetadata.set(null)
+            val shouldAttemptRaw = activeLensFacing == CameraLensFacing.BACK &&
+                expectedCameraId != null &&
+                RawCaptureSupport.isSceneEligible(readyUiState.liveSceneHint?.profile)
             val (tempFile, contentUri) = try {
                 viewModel.createCaptureFile()
             } catch (error: Throwable) {
@@ -458,9 +515,44 @@ fun CameraScreen(
                 captureExecutor,
                 object : ImageCapture.OnImageSavedCallback {
                     override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                        val jpegUri = contentUri.toString()
+                        val jpegCaptureMetadata = latestJpegCaptureMetadata.getAndSet(null)
+                        if (activeLensFacing != CameraLensFacing.BACK) {
+                            mainExecutor.execute {
+                                viewModel.onCaptureReset()
+                                currentOnPhotoReady(jpegUri, false)
+                            }
+                            return
+                        }
+
+                        if (!shouldAttemptRaw ||
+                            !RawCaptureSupport.isValidJpegCaptureMetadata(jpegCaptureMetadata)
+                        ) {
+                            mainExecutor.execute {
+                                viewModel.onCaptureReset()
+                                currentOnPhotoReady(jpegUri, false)
+                            }
+                            return
+                        }
+
+                        // Camera2 RAW owns the device session exclusively. JPEG is already safe,
+                        // so any RAW incompatibility, timeout, or failure can immediately fall back to it.
                         mainExecutor.execute {
-                            viewModel.onCaptureReset()
-                            currentOnPhotoReady(contentUri.toString(), false)
+                            boundProvider?.unbindAll()
+                            captureScope.launch(Dispatchers.IO) {
+                                val rawPayload = rawCaptureController.captureOptional(
+                                    jpegUri = jpegUri,
+                                    jpegCaptureMetadata = jpegCaptureMetadata,
+                                    expectedCameraId = expectedCameraId,
+                                )
+                                if (rawPayload != null) {
+                                    rawCapturePayloadStore.put(rawPayload)
+                                }
+                                mainExecutor.execute {
+                                    viewModel.onCaptureReset(rebindCamera = true)
+                                    currentOnPhotoReady(jpegUri, false)
+                                }
+                            }
                         }
                     }
 
