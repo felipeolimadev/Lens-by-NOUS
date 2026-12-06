@@ -69,6 +69,8 @@ private val previewReadyState = CameraUiState.Ready(
         isVisible = true,
     ),
     exposureBiasIndex = 1,
+    latestCaptureUri = "content://media/external/images/media/303",
+    latestCaptureSourceUri = "file:///data/user/0/com.nous.camera/files/captures/source.jpg",
 )
 
 @Preview(name = "Camera Ready - Dark", showBackground = true, widthDp = 390, heightDp = 820)

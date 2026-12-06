@@ -19,6 +19,13 @@ enum class CameraLensFacing(val label: String) {
     FRONT("Câmera frontal"),
 }
 
+enum class AutoSaveStatus {
+    IDLE,
+    SAVING,
+    SAVED,
+    FAILED,
+}
+
 /**
  * Posição normalizada [0f, 1f] do retículo de foco e medição no visor.
  */
@@ -47,6 +54,11 @@ sealed interface CameraUiState {
         val exposureRange: IntRange = DEFAULT_EXPOSURE_RANGE,
         val exposureStepEv: Float = DEFAULT_EXPOSURE_STEP_EV,
         val captureErrorMessage: String? = null,
+        val latestCaptureUri: String? = null,
+        val latestCaptureSourceUri: String? = null,
+        val autoCaptureJobId: String? = null,
+        val autoSaveStatus: AutoSaveStatus = AutoSaveStatus.IDLE,
+        val autoSaveErrorMessage: String? = null,
         val rebindGeneration: Int = 0,
     ) : CameraUiState
 
@@ -58,6 +70,11 @@ sealed interface CameraUiState {
         val exposureBiasIndex: Int = 0,
         val exposureRange: IntRange = DEFAULT_EXPOSURE_RANGE,
         val exposureStepEv: Float = DEFAULT_EXPOSURE_STEP_EV,
+        val autoCaptureJobId: String? = null,
+        val latestCaptureUri: String? = null,
+        val latestCaptureSourceUri: String? = null,
+        val autoSaveStatus: AutoSaveStatus = AutoSaveStatus.IDLE,
+        val autoSaveErrorMessage: String? = null,
         val rebindGeneration: Int = 0,
     ) : CameraUiState
 

@@ -12,6 +12,7 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.nous.camera.core.model.SavePolicy
 import com.nous.camera.core.model.repository.MediaSaver
+import com.nous.camera.core.model.repository.AutoCaptureMediaSaver
 import com.nous.camera.core.model.repository.SavedPhotoUris
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +30,60 @@ import java.util.Locale
 class MediaStorePhotoSaver(
     private val context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) : MediaSaver {
+) : MediaSaver, AutoCaptureMediaSaver {
+
+    override suspend fun saveAutoCapture(
+        sourceUri: Uri,
+        captureId: String,
+        nativeOriginal: Bitmap,
+        nativeFinal: Bitmap,
+    ): SavedPhotoUris = withContext(ioDispatcher) {
+        val fileName = "NOUS_$captureId.jpg"
+        val existing = findPublishedUri(fileName)
+        val enhancedUri = existing ?: saveSingleJpeg(
+            bitmap = nativeFinal,
+            fileName = fileName,
+            exifTags = readSafeExifTags(sourceUri),
+        )
+        SavedPhotoUris(enhancedUri = enhancedUri.toString(), originalUri = null)
+    }
+
+    override suspend fun saveAutoCaptureJpeg(
+        sourceUri: Uri,
+        captureId: String,
+    ): SavedPhotoUris? = withContext(ioDispatcher) {
+        // Keep the byte-preserving recovery copy separate from a possibly already
+        // published enhanced JPEG, so a retry after a partial save can still recover
+        // the original bytes without overwriting either gallery item.
+        val fileName = "NOUS_${captureId}_ORIGINAL.jpg"
+        val existing = findPublishedUri(fileName)
+        val enhancedUri = existing ?: run {
+            val resolver = context.contentResolver
+            val destination = resolver.insert(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                buildMediaStoreValues(fileName, width = 0, height = 0, nowMs = System.currentTimeMillis()),
+            ) ?: throw IOException("Nao foi possivel criar entrada na galeria para $fileName.")
+            try {
+                resolver.openInputStream(sourceUri)?.use { input ->
+                    resolver.openOutputStream(destination)?.use { output -> input.copyTo(output) }
+                        ?: throw IOException("Nao foi possivel abrir fluxo de escrita para $destination.")
+                } ?: throw IOException("Nao foi possivel abrir a captura JPEG para $sourceUri.")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    resolver.update(
+                        destination,
+                        ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) },
+                        null,
+                        null,
+                    )
+                }
+                destination
+            } catch (error: Throwable) {
+                runCatching { resolver.delete(destination, null, null) }
+                throw error
+            }
+        }
+        SavedPhotoUris(enhancedUri = enhancedUri.toString(), originalUri = null)
+    }
 
     override suspend fun saveToGallery(
         sourceUri: Uri,
@@ -112,6 +166,43 @@ class MediaStorePhotoSaver(
         }
     }
 
+    private fun findPublishedUri(fileName: String): Uri? {
+        val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.IS_PENDING)
+        } else {
+            arrayOf(MediaStore.Images.Media._ID)
+        }
+        val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            "${MediaStore.Images.Media.DISPLAY_NAME} = ? AND " +
+                "${MediaStore.Images.Media.RELATIVE_PATH} = ?"
+        } else {
+            "${MediaStore.Images.Media.DISPLAY_NAME} = ?"
+        }
+        val args = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            arrayOf(fileName, "$RELATIVE_PICTURES_DIR/")
+        } else {
+            arrayOf(fileName)
+        }
+        return context.contentResolver.query(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            args,
+            null,
+        )?.use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            val id = cursor.getLong(0)
+            val pending = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cursor.getInt(1) != 0
+            val uri = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toString())
+            if (pending) {
+                context.contentResolver.delete(uri, null, null)
+                null
+            } else {
+                uri
+            }
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun buildMediaStoreValues(
         fileName: String,
@@ -123,8 +214,8 @@ class MediaStorePhotoSaver(
         put(MediaStore.Images.Media.MIME_TYPE, MIME_JPEG)
         put(MediaStore.Images.Media.DATE_ADDED, nowMs / 1000L)
         put(MediaStore.Images.Media.DATE_TAKEN, nowMs)
-        put(MediaStore.Images.Media.WIDTH, width)
-        put(MediaStore.Images.Media.HEIGHT, height)
+        if (width > 0) put(MediaStore.Images.Media.WIDTH, width)
+        if (height > 0) put(MediaStore.Images.Media.HEIGHT, height)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             put(MediaStore.Images.Media.RELATIVE_PATH, RELATIVE_PICTURES_DIR)

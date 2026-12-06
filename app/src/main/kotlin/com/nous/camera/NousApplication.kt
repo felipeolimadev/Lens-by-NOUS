@@ -17,5 +17,8 @@ class NousApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         runCatching { OpenCVLoader.initLocal() }
+        // Touch the process-level coordinator so Room recovery starts even when the
+        // camera screen is never opened in this process. Its worker uses Dispatchers.IO.
+        container.autoCaptureCoordinator
     }
 }

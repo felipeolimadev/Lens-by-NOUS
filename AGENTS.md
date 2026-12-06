@@ -13,7 +13,7 @@ Antes de escrever código, criar layouts ou alterar modelos de imagem, leia este
 
 ## 1. Missão e Regras de Ouro do Produto
 
-1. **Aprimoramento Fiel, Não Alucinação:** O objetivo do NOUS-Camera é revelar uma fotografia comum com qualidade óptica e tonal profissional preservando identidade facial, poros reais, textura da lente e composição original. Nunca substitua detalhes reais por reconstrução generativa agressiva no fluxo principal.
+1. **Aprimoramento fiel e seletivo:** O objetivo do NOUS-Camera é revelar uma fotografia comum com qualidade óptica e tonal profissional preservando identidade facial, poros reais, textura da lente e composição original. A rota automática pode avaliar recuperação ou reconstrução local seletiva quando o diagnóstico e uma máscara confiável identificarem o sujeito. A candidata nunca substitui a foto original sem passar pelo QualityGate, demonstrar ganho objetivo por cena e produzir diferença material. Geração e remoção de conteúdo permanecem desativadas nesta fase; qualquer ativação futura exige pesos licenciados, execução offline e validação em aparelho.
 2. **Orquestração Guiada por Diagnóstico:** Nunca aplique todos os filtros ou modelos neurais em sequência fixa. Toda imagem passa obrigatoriamente por:
    - `1. ImageAnalyzer` (Níveis A matemático, B facial/máscara e C condicional de contraluz/noite)
    - `2. DecisionEngine` (seleciona apenas etapas comprovadamente necessárias e registra o que foi dispensado)

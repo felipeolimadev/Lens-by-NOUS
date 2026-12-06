@@ -230,8 +230,140 @@ class CameraViewModel(
                 exposureBiasIndex = current.exposureBiasIndex,
                 exposureRange = current.exposureRange,
                 exposureStepEv = current.exposureStepEv,
+                autoCaptureJobId = current.autoCaptureJobId,
+                latestCaptureUri = current.latestCaptureUri,
+                latestCaptureSourceUri = current.latestCaptureSourceUri,
+                autoSaveStatus = current.autoSaveStatus,
+                autoSaveErrorMessage = current.autoSaveErrorMessage,
                 rebindGeneration = current.rebindGeneration,
             )
+        }
+    }
+
+    /** Returns to the live visor as soon as the JPEG is durable in the capture cache. */
+    fun onJpegCaptureSaved(uri: String) {
+        _uiState.update { current ->
+            when (current) {
+                is CameraUiState.Capturing -> {
+                    val updated = CameraUiState.Ready(
+                        flashMode = current.flashMode,
+                        lensFacing = current.lensFacing,
+                        liveSceneHint = current.liveSceneHint,
+                        focusReticle = current.focusReticle,
+                        exposureBiasIndex = current.exposureBiasIndex,
+                        exposureRange = current.exposureRange,
+                        exposureStepEv = current.exposureStepEv,
+                        latestCaptureUri = uri,
+                        latestCaptureSourceUri = uri,
+                        autoCaptureJobId = current.autoCaptureJobId,
+                        autoSaveStatus = AutoSaveStatus.SAVING,
+                        rebindGeneration = current.rebindGeneration,
+                    )
+                    lastReadySnapshot = updated
+                    updated
+                }
+                is CameraUiState.Ready -> current.copy(
+                    latestCaptureUri = uri,
+                    autoSaveStatus = AutoSaveStatus.SAVING,
+                    autoSaveErrorMessage = null,
+                ).also { lastReadySnapshot = it }
+                else -> current
+            }
+        }
+    }
+
+    fun onAutoCaptureSaved(savedUri: String, revealUri: String? = savedUri) {
+        _uiState.update { current ->
+            when (current) {
+                is CameraUiState.Ready -> current.copy(
+                    latestCaptureUri = savedUri,
+                    latestCaptureSourceUri = revealUri ?: savedUri,
+                    autoSaveStatus = AutoSaveStatus.SAVED,
+                    autoSaveErrorMessage = null,
+                ).also { lastReadySnapshot = it }
+                is CameraUiState.Capturing -> current.copy(
+                    latestCaptureUri = savedUri,
+                    latestCaptureSourceUri = revealUri ?: savedUri,
+                    autoSaveStatus = AutoSaveStatus.SAVED,
+                    autoSaveErrorMessage = null,
+                )
+                else -> current
+            }
+        }
+    }
+
+    fun onAutoCaptureSourceRetained(sourceUri: String, thumbnailUri: String?) {
+        _uiState.update { current ->
+            when (current) {
+                is CameraUiState.Ready -> current.copy(
+                    latestCaptureUri = thumbnailUri ?: current.latestCaptureUri ?: sourceUri,
+                    latestCaptureSourceUri = sourceUri,
+                ).also { lastReadySnapshot = it }
+                is CameraUiState.Capturing -> current.copy(
+                    latestCaptureUri = thumbnailUri ?: current.latestCaptureUri ?: sourceUri,
+                    latestCaptureSourceUri = sourceUri,
+                )
+                else -> current
+            }
+        }
+    }
+
+    fun onAutoCaptureJobQueued(id: String) {
+        _uiState.update { current ->
+            when (current) {
+                is CameraUiState.Ready -> current.copy(autoCaptureJobId = id)
+                    .also { lastReadySnapshot = it }
+                is CameraUiState.Capturing -> current.copy(autoCaptureJobId = id)
+                else -> current
+            }
+        }
+    }
+
+    fun onAutoCaptureFailed(message: String) {
+        _uiState.update { current ->
+            when (current) {
+                is CameraUiState.Ready -> current.copy(
+                    autoSaveStatus = AutoSaveStatus.FAILED,
+                    autoSaveErrorMessage = message,
+                ).also { lastReadySnapshot = it }
+                is CameraUiState.Capturing -> current.copy(
+                    autoSaveStatus = AutoSaveStatus.FAILED,
+                    autoSaveErrorMessage = message,
+                )
+                else -> current
+            }
+        }
+    }
+
+    fun onAutoCaptureRetryStarted() {
+        _uiState.update { current ->
+            when (current) {
+                is CameraUiState.Ready -> current.copy(
+                    autoSaveStatus = AutoSaveStatus.SAVING,
+                    autoSaveErrorMessage = null,
+                ).also { lastReadySnapshot = it }
+                is CameraUiState.Capturing -> current.copy(
+                    autoSaveStatus = AutoSaveStatus.SAVING,
+                    autoSaveErrorMessage = null,
+                )
+                else -> current
+            }
+        }
+    }
+
+    fun onDismissAutoCaptureError() {
+        _uiState.update { current ->
+            when (current) {
+                is CameraUiState.Ready -> current.copy(
+                    autoSaveStatus = AutoSaveStatus.IDLE,
+                    autoSaveErrorMessage = null,
+                ).also { lastReadySnapshot = it }
+                is CameraUiState.Capturing -> current.copy(
+                    autoSaveStatus = AutoSaveStatus.IDLE,
+                    autoSaveErrorMessage = null,
+                )
+                else -> current
+            }
         }
     }
 
@@ -248,6 +380,11 @@ class CameraViewModel(
                         exposureRange = current.exposureRange,
                         exposureStepEv = current.exposureStepEv,
                         captureErrorMessage = message,
+                        latestCaptureUri = current.latestCaptureUri,
+                        latestCaptureSourceUri = current.latestCaptureSourceUri,
+                        autoCaptureJobId = current.autoCaptureJobId,
+                        autoSaveStatus = current.autoSaveStatus,
+                        autoSaveErrorMessage = current.autoSaveErrorMessage,
                         rebindGeneration = current.rebindGeneration,
                     )
                     lastReadySnapshot = updated
@@ -276,6 +413,11 @@ class CameraViewModel(
                         exposureRange = current.exposureRange,
                         exposureStepEv = current.exposureStepEv,
                         captureErrorMessage = null,
+                        latestCaptureUri = current.latestCaptureUri,
+                        latestCaptureSourceUri = current.latestCaptureSourceUri,
+                        autoCaptureJobId = current.autoCaptureJobId,
+                        autoSaveStatus = current.autoSaveStatus,
+                        autoSaveErrorMessage = current.autoSaveErrorMessage,
                         rebindGeneration = if (rebindCamera) {
                             current.rebindGeneration + 1
                         } else {

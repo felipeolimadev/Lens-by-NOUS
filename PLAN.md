@@ -12,6 +12,14 @@ O **NOUS-Camera** é um aplicativo Android nativo de fotografia computacional e 
 - **Escopo de Modelos no MVP vs v2:** MVP focado em alta resolução rápida (`OpenCV/C++` + `ML Kit` + `Zero-DCE++` / `SCI` via mapas de curvas upsampled); modelos pesados de difusão/relighting (`IC-Light` 4-5 GB) e restauração densa (`Retinexformer`) ficam isolados para a Fase v2.
 - **Direção Visual:** Sistema *Optical Rangefinder & Baryta Darkroom* documentado em [DESIGN.md](./DESIGN.md), sob filtro rigoroso `antislop` (modo `during`).
 
+### Rota Auto, diferenças desta branch frente à v1.1.0
+- A captura automática passa a entrar numa fila persistente Room, com tentativas, estado e URIs de origem e saída. A miniatura segue a origem enquanto a captura está em fila ou processamento e passa a apontar para o resultado salvo quando concluído. A ação de revelar continua abrindo a origem original.
+- A rota de captura pode usar RAW multi-frame e fusão apenas quando o aparelho oferecer suporte; falha ou indisponibilidade retorna ao JPEG original. Isso acrescenta uma rota de captura à v1.1.0, sem remover a revelação manual existente.
+- A seleção automática exige mudança material, `QualityReport.passed` e melhora objetiva adequada à cena. Retrato em contraluz requer sujeito mais legível com fundo preservado; baixa luz requer ganho em sombras sem aumento de ruído ou clipping. Empate, erro de pontuação ou reprovação mantém a origem.
+- A análise e o processamento ficam no aparelho. Reconstrução seletiva condicionada a máscara pode ser testada como candidata local; geração e remoção de elementos não estão ativas. Não há modelos de difusão introduzidos na rota Auto.
+- A validação de hardware segue fases: testes determinísticos JVM; build Android na VM builder; exercício no Poco X8 Pro para suporte RAW, resultado visual, pico de memória e comportamento térmico; medição de cada acelerador/modelo antes de habilitá-lo. Ainda não há medições de aparelho registradas para esta branch.
+
+
 ---
 
 ## 2. Arquitetura Técnica e Stack Android

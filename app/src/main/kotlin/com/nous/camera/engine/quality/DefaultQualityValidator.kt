@@ -255,6 +255,7 @@ class DefaultQualityValidator(
         plan: EnhancementPlan,
         activeAccelerator: String,
         totalProcessingMs: Long,
+        applyRecommendedAlpha: Boolean,
     ): QualityValidationOutput = withContext(Dispatchers.Default) {
         val startMs = SystemClock.elapsedRealtime()
 
@@ -386,6 +387,22 @@ class DefaultQualityValidator(
         if (!faceIdentityOk && hasFaces) {
             notes += "Identidade facial nao preservada, reducao de intensidade facial aplicada."
         }
+
+        // Manual reveal keeps the full validated candidate available for its intensity dial.
+        // Automatic capture opts in here so the selected bitmap is the gate's recommendation,
+        // not merely a report that a caller may forget to apply.
+        if (applyRecommendedAlpha && finalAlpha < 0.999f) {
+            val blended = blendWithOriginal(
+                original = originalBitmap,
+                candidate = workingBitmap,
+                alpha = finalAlpha,
+            )
+            if (workingBitmap !== candidateBitmap && !workingBitmap.isRecycled) {
+                workingBitmap.recycle()
+            }
+            workingBitmap = blended
+            notes += "Quality Gate: intensidade recomendada aplicada ao bitmap automático."
+        }
         if (!sharpnessOk) {
             notes += "Nitidez perceptual fora do intervalo seguro, intensidade reduzida."
         }
@@ -409,6 +426,47 @@ class DefaultQualityValidator(
             validatedBitmap = workingBitmap,
             report = report,
         )
+    }
+
+    private fun blendWithOriginal(
+        original: Bitmap,
+        candidate: Bitmap,
+        alpha: Float,
+    ): Bitmap {
+        val width = candidate.width
+        val height = candidate.height
+        val alignedOriginal = if (original.width == width && original.height == height) {
+            original
+        } else {
+            Bitmap.createScaledBitmap(original, width, height, true)
+        }
+        return try {
+            val originalPixels = IntArray(width * height)
+            val candidatePixels = IntArray(width * height)
+            alignedOriginal.getPixels(originalPixels, 0, width, 0, 0, width, height)
+            candidate.getPixels(candidatePixels, 0, width, 0, 0, width, height)
+            val output = IntArray(width * height)
+            val clamped = alpha.coerceIn(0f, 1f)
+            for (i in output.indices) {
+                val o = originalPixels[i]
+                val c = candidatePixels[i]
+                val a = (c ushr 24) and 0xFF
+                val r = (((o ushr 16) and 0xFF) + clamped * (((c ushr 16) and 0xFF) - ((o ushr 16) and 0xFF))).roundToInt()
+                val g = (((o ushr 8) and 0xFF) + clamped * (((c ushr 8) and 0xFF) - ((o ushr 8) and 0xFF))).roundToInt()
+                val b = ((o and 0xFF) + clamped * ((c and 0xFF) - (o and 0xFF))).roundToInt()
+                output[i] = (a shl 24) or
+                    (r.coerceIn(0, 255) shl 16) or
+                    (g.coerceIn(0, 255) shl 8) or
+                    b.coerceIn(0, 255)
+            }
+            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+                setPixels(output, 0, width, 0, 0, width, height)
+            }
+        } finally {
+            if (alignedOriginal !== original && !alignedOriginal.isRecycled) {
+                alignedOriginal.recycle()
+            }
+        }
     }
 
     /**

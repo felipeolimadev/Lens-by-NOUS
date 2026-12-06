@@ -103,6 +103,7 @@ Nenhum componente Compose pode usar valores hexadecimais literais (`Color(0xFF..
   - Esquerda (`52dp`): Miniatura da última foto salva + atalho `Importar da Galeria` (via Android `PickVisualMedia`, sem exigir permissão ampla de arquivos).
   - Centro (`72dp`): **Obturador de Anel Duplo** em Prata Selênio com filete interno Âmbar Fósforo; emite feedback tátil imediato (`HapticFeedbackType.Confirm`) e trava segundo clique enquanto o frame é capturado.
   - Direita (`52dp`): **Alternar Câmera** (Traseira / Frontal) com rotação discreta e anúncio via TalkBack.
+- **Miniatura da rota Auto:** a miniatura de `52dp` mostra a captura mais recente. Enquanto o processamento está pendente, identifica a imagem de origem; após salvar, pode exibir a saída final. Tocar abre a origem original na Sala de Revelação. Estados de fila, processamento, fallback e erro devem ser anunciados sem ocultar a miniatura nem sugerir que houve uma alteração quando a candidata foi rejeitada.
 
 ### Tela 2: Sala de Revelação (`RevealScreen`)
 Aberta imediatamente após capturar uma foto ou escolher uma imagem da galeria.

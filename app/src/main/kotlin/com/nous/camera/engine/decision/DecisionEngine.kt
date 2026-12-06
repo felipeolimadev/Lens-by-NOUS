@@ -79,7 +79,26 @@ class DecisionEngine(
     private val config: DecisionCalibrationConfig = DecisionCalibrationConfig(),
     private val nightRestorationAvailable: () -> Boolean = { false },
 ) {
-    fun createPlan(diagnosis: ImageDiagnosis): EnhancementPlan {
+    /** Removes plan entries that have no real local executor in the active router. */
+    fun restrictToAvailable(
+        plan: EnhancementPlan,
+        availableOperations: Set<OperationType>,
+    ): EnhancementPlan {
+        val unavailable = plan.operations.filterNot { it.type in availableOperations }
+        if (unavailable.isEmpty()) return plan
+        val moved = unavailable.map {
+            SkippedOperation(it.type, "Executor ou peso local indisponivel, etapa nao planejada para execucao.")
+        }
+        return plan.copy(
+            operations = plan.operations.filter { it.type in availableOperations },
+            skipped = (plan.skipped + moved).distinctBy { it.type },
+        )
+    }
+
+    fun createPlan(
+        diagnosis: ImageDiagnosis,
+        allowExperimentalBokeh: Boolean = true,
+    ): EnhancementPlan {
         val operations = mutableListOf<PlannedOperation>()
         val skipped = mutableListOf<SkippedOperation>()
 
@@ -318,7 +337,7 @@ class DecisionEngine(
             diagnosis.backgroundDepthMedian > diagnosis.subjectDepthMedian
         val hasSignificantSubject = hasValidSubjectMask && mask!!.coverageRatio >= 0.10f ||
             diagnosis.faces.any { it.boundsNormalized.width * it.boundsNormalized.height >= config.faceMinRelativeArea }
-        if (hasSubjectDepth && hasSignificantSubject) {
+        if (allowExperimentalBokeh && hasSubjectDepth && hasSignificantSubject) {
             val depthGap = diagnosis.backgroundDepthMedian - diagnosis.subjectDepthMedian
             val blurRadius = (depthGap * 0.6f).coerceIn(0.10f, 0.60f)
             operations += PlannedOperation(
@@ -327,7 +346,9 @@ class DecisionEngine(
                 rationale = "Desfoque optico progressivo guiado pelo DepthMap e SubjectMask, proporcional à distância do fundo, sem exagero artificial.",
             )
         } else {
-            val reason = if (!diagnosis.hasDepthMap()) {
+            val reason = if (!allowExperimentalBokeh) {
+                "Desfoque optico mantido fora da rota automatica ate validacao da mascara de sujeito."
+            } else if (!diagnosis.hasDepthMap()) {
                 "Mapa de profundidade nao disponível; desfoque optico dispensado."
             } else if (diagnosis.depthSeparationScore < config.depthSeparationThreshold) {
                 "Separacao de profundidade insuficiente para desfoque optico progressivo."

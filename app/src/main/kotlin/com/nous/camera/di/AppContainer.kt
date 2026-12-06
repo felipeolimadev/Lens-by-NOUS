@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.nous.camera.core.database.NousDatabase
 import com.nous.camera.core.database.RoomPhotoRepository
+import com.nous.camera.core.autocapture.AutoCaptureCoordinator
 import com.nous.camera.core.datastore.DataStorePreferencesRepository
 import com.nous.camera.core.media.ExifBitmapLoader
 import com.nous.camera.core.media.MediaStorePhotoSaver
@@ -72,6 +73,18 @@ class AppContainer(context: Context) {
 
     val mediaSaver: MediaSaver
         get() = mediaStorePhotoSaver
+
+    /** Stable process-level owner for the automatic point-and-shoot queue. */
+    val autoCaptureCoordinator: AutoCaptureCoordinator by lazy {
+        AutoCaptureCoordinator(
+            context = appContext,
+            jobDao = database.autoCaptureJobDao(),
+            mediaLoader = mediaLoader,
+            mediaSaver = mediaStorePhotoSaver,
+            orchestrator = orchestrator,
+            photoRepository = photoRepository,
+        )
+    }
 
     val rawCapturePayloadStore: RawCapturePayloadStore by lazy {
         RawCapturePayloadStore()

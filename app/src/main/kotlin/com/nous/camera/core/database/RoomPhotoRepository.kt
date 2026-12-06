@@ -29,6 +29,9 @@ class RoomPhotoRepository(
     override suspend fun getById(id: Long): PhotoRecord? =
         dao.getById(id)?.toDomain()
 
+    override suspend fun getByMediaStoreUri(uri: String): PhotoRecord? =
+        dao.getByMediaStoreUri(uri)?.toDomain()
+
     override suspend fun insert(record: PhotoRecord): Long =
         dao.insert(record.toEntity())
 

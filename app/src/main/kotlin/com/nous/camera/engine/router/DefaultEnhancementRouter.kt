@@ -12,6 +12,8 @@ import com.nous.camera.core.model.OperationType
 import com.nous.camera.core.model.PlannedOperation
 import com.nous.camera.core.model.SubjectMask
 import com.nous.camera.core.model.pipeline.EnhancementRouter
+import com.nous.camera.core.model.pipeline.OperationExecution
+import com.nous.camera.core.model.pipeline.OperationExecutionStatus
 import com.nous.camera.core.model.pipeline.RouterOutput
 import com.nous.camera.engine.analyzer.PurePixelMetrics
 import com.nous.camera.engine.decision.DecisionEngine
@@ -34,6 +36,18 @@ class DefaultEnhancementRouter(
 ) : EnhancementRouter {
 
     private val depthBokehProcessor: DepthBokehProcessor by lazy { DepthBokehProcessor() }
+
+    override fun supportedOperations(): Set<OperationType> = setOf(
+        OperationType.EXPOSURE_AND_CCM_RECOVERY,
+        OperationType.ADAPTIVE_PHOTO_RETOUCH,
+        OperationType.MASKED_3D_LUT_GRADING,
+        OperationType.PORTRAIT_RELIGHT_AND_FILL,
+        OperationType.FREQUENCY_SEPARATION_FUSION,
+        OperationType.OPTICAL_DEPTH_BOKEH,
+        OperationType.HIGHLIGHT_AND_SKIN_GUARD,
+        OperationType.RAW_HDR_MERGE,
+        OperationType.NIGHT_RESTORATION,
+    )
 
     override suspend fun process(
         nativeBitmap: Bitmap,
@@ -67,11 +81,17 @@ class DefaultEnhancementRouter(
 
         val durationMs = System.currentTimeMillis() - startMs
         val accelerator = determineActiveAccelerator(branchA, branchB, plan)
+        val executionLabels = (branchA.acceleratorParts + branchB.acceleratorParts).toMutableList()
+        if (finalBitmap !== currentBitmap) executionLabels += "Frequency separation"
+        if (bokehResult !== finalBitmap) executionLabels += "Depth Bokeh"
+        if (guardedBitmap !== bokehResult) executionLabels += "Highlight/skin guard"
+        val executionTrace = buildExecutionTrace(plan, executionLabels)
 
         return RouterOutput(
             enhancedBitmap = guardedBitmap,
             activeAccelerator = accelerator,
             durationMs = durationMs,
+            executionTrace = executionTrace,
         )
     }
 
@@ -91,15 +111,35 @@ class DefaultEnhancementRouter(
             plan.operations.firstOrNull { it.type == OperationType.EXPOSURE_AND_CCM_RECOVERY }
         }
         if (exposureOp != null) {
-            val proxy = buildProxy(result, 512)
-            val exposureResult = onnxIatExposureRunner.estimateExposureAndCCM(
-                bitmap = proxy.toBitmap(width = proxy.width, height = proxy.height),
-                strength = exposureOp.strength,
-            )
-            if (exposureResult != null) {
-                val (correctionMap, colorMatrix) = exposureResult
-                result = applyExposureCorrection(result, correctionMap, colorMatrix, width, height)
-                parts += "ONNX IAT Exposure"
+            if (hasBacklitSubject(diagnosis)) {
+                result = applySelectiveCurves(
+                    bitmap = result,
+                    diagnosis = diagnosis,
+                    strength = exposureOp.strength,
+                    width = width,
+                    height = height,
+                )
+                parts += "Selective backlight curves"
+            } else {
+                val proxy = buildProxy(result, 512)
+                val exposureResult = onnxIatExposureRunner.estimateExposureAndCCM(
+                    bitmap = proxy.toBitmap(width = proxy.width, height = proxy.height),
+                    strength = exposureOp.strength,
+                )
+                if (exposureResult != null) {
+                    val (correctionMap, colorMatrix) = exposureResult
+                    result = applyExposureCorrection(result, correctionMap, colorMatrix, width, height)
+                    parts += "ONNX IAT Exposure"
+                } else if (diagnosis.faces.isNotEmpty() || diagnosis.hasSubjectMask()) {
+                    result = applySelectiveCurves(
+                        bitmap = result,
+                        diagnosis = diagnosis,
+                        strength = exposureOp.strength,
+                        width = width,
+                        height = height,
+                    )
+                    parts += "Selective backlight curves"
+                }
             }
         }
 
@@ -163,6 +203,18 @@ class DefaultEnhancementRouter(
                 )
                 parts += "ONNX Adaptive 3D LUT"
             }
+        }
+
+        val relightOp = plan.operations.firstOrNull { it.type == OperationType.PORTRAIT_RELIGHT_AND_FILL }
+        if (relightOp != null && (diagnosis.faces.isNotEmpty() || diagnosis.hasSubjectMask())) {
+            result = applySelectiveCurves(
+                bitmap = result,
+                diagnosis = diagnosis,
+                strength = relightOp.strength,
+                width = width,
+                height = height,
+            )
+            parts += "Selective portrait relight"
         }
 
         return BranchAResult(result, parts)
@@ -508,14 +560,26 @@ class DefaultEnhancementRouter(
             return bitmap
         }
 
-        val depthMap = DepthMap(
-            width = diagnosis.depthMapWidth.coerceAtLeast(width),
-            height = diagnosis.depthMapHeight.coerceAtLeast(height),
-            normalizedDepth = diagnosis.depthMap,
-            subjectDepthMedian = diagnosis.subjectDepthMedian,
-            backgroundDepthMedian = diagnosis.backgroundDepthMedian,
-            depthSeparationScore = diagnosis.depthSeparationScore,
-        )
+        // Depth inference runs on a proxy. Never change the declared dimensions
+        // without resampling the payload, otherwise DepthMap rejects it before
+        // the intended no-op fallback can run.
+        val sourceWidth = diagnosis.depthMapWidth
+        val sourceHeight = diagnosis.depthMapHeight
+        if (sourceWidth <= 0 || sourceHeight <= 0 ||
+            diagnosis.depthMap.size != sourceWidth * sourceHeight
+        ) {
+            return bitmap
+        }
+        val depthMap = runCatching {
+            DepthMap(
+                width = sourceWidth,
+                height = sourceHeight,
+                normalizedDepth = diagnosis.depthMap,
+                subjectDepthMedian = diagnosis.subjectDepthMedian,
+                backgroundDepthMedian = diagnosis.backgroundDepthMedian,
+                depthSeparationScore = diagnosis.depthSeparationScore,
+            ).resizedTo(width, height)
+        }.getOrNull() ?: return bitmap
 
         val bokehOp = plan.operations.firstOrNull { it.type == OperationType.OPTICAL_DEPTH_BOKEH }
         val subjectMask = diagnosis.subjectMaskAlpha
@@ -582,6 +646,73 @@ class DefaultEnhancementRouter(
         val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         result.setPixels(pixels, 0, width, 0, 0, width, height)
         return result
+    }
+
+    private fun hasBacklitSubject(diagnosis: ImageDiagnosis): Boolean {
+        val faceLuminance = diagnosis.minFaceLuminance
+        val faceBacklit = faceLuminance != null && diagnosis.backgroundLuminance - faceLuminance > 0.16f && faceLuminance < 0.54f
+        val mask = diagnosis.subjectMask
+        val maskBacklit = mask != null && mask.coverageRatio in 0.04f..0.75f &&
+            mask.alpha.size == mask.width * mask.height &&
+            mask.backgroundLuminance - mask.subjectLuminance > 0.16f && mask.subjectLuminance < 0.54f
+        return faceBacklit || maskBacklit
+    }
+
+    private fun applySelectiveCurves(
+        bitmap: Bitmap,
+        diagnosis: ImageDiagnosis,
+        strength: Float,
+        width: Int,
+        height: Int,
+    ): Bitmap {
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        val corrected = BacklightSelectiveCurves.apply(
+            argb = pixels,
+            width = width,
+            height = height,
+            faces = diagnosis.faces,
+            subjectMask = diagnosis.subjectMask,
+            strength = strength,
+        )
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+            setPixels(corrected, 0, width, 0, 0, width, height)
+        }
+    }
+
+    private fun buildExecutionTrace(
+        plan: EnhancementPlan,
+        labels: List<String>,
+    ): List<OperationExecution> {
+        val traces = mutableListOf<OperationExecution>()
+        for (operation in plan.operations) {
+            val label = when (operation.type) {
+                OperationType.EXPOSURE_AND_CCM_RECOVERY -> labels.any {
+                    it.contains("IAT Exposure") || it.contains("backlight curves")
+                }
+                OperationType.ADAPTIVE_PHOTO_RETOUCH -> labels.any { it.contains("AdaptivePhotoNet") }
+                OperationType.MASKED_3D_LUT_GRADING -> labels.any { it.contains("3D LUT") }
+                OperationType.PORTRAIT_RELIGHT_AND_FILL -> labels.any { it.contains("portrait relight") }
+                OperationType.GENERATIVE_TEXTURE_SYNTHESIS -> labels.any { it.contains("Texture Synthesis") }
+                OperationType.FACE_DETAIL_RESTORATION -> labels.any { it.contains("CodeFormer") }
+                OperationType.FREQUENCY_SEPARATION_FUSION -> labels.any { it.contains("Frequency separation") }
+                OperationType.OPTICAL_DEPTH_BOKEH -> labels.any { it.contains("Depth Bokeh") }
+                OperationType.HIGHLIGHT_AND_SKIN_GUARD -> labels.any { it.contains("Highlight/skin guard") }
+                OperationType.RAW_HDR_MERGE -> labels.any { it.contains("RAW") }
+                OperationType.NEURAL_AWB -> labels.any { it.contains("AWB") }
+                OperationType.RESIDUAL_DENOISE -> labels.any { it.contains("denoise", ignoreCase = true) }
+                OperationType.NIGHT_RESTORATION -> labels.any { it.contains("HVI") || it.contains("night", ignoreCase = true) }
+            }
+            traces += if (label) {
+                OperationExecution(operation.type, OperationExecutionStatus.EXECUTED, operation.rationale)
+            } else {
+                OperationExecution(operation.type, OperationExecutionStatus.SKIPPED, "Executor local indisponivel ou sem efeito material.")
+            }
+        }
+        traces += plan.skipped.map {
+            OperationExecution(it.type, OperationExecutionStatus.SKIPPED, it.reason)
+        }
+        return traces
     }
 
     private fun determineActiveAccelerator(

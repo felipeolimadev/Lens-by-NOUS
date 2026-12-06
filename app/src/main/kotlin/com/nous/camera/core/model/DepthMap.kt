@@ -34,4 +34,29 @@ data class DepthMap(
         require(y in 0 until height) { "y fora do intervalo" }
         return normalizedDepth[y * width + x]
     }
+
+    /** Resamples a proxy depth map for native-resolution consumers. */
+    fun resizedTo(targetWidth: Int, targetHeight: Int): DepthMap {
+        require(targetWidth > 0 && targetHeight > 0)
+        if (targetWidth == width && targetHeight == height) return this
+        val output = FloatArray(targetWidth * targetHeight)
+        for (y in 0 until targetHeight) {
+            val sourceY = ((y + 0.5f) * height / targetHeight - 0.5f).coerceIn(0f, (height - 1).toFloat())
+            val y0 = sourceY.toInt()
+            val y1 = (y0 + 1).coerceAtMost(height - 1)
+            val fy = sourceY - y0
+            for (x in 0 until targetWidth) {
+                val sourceX = ((x + 0.5f) * width / targetWidth - 0.5f).coerceIn(0f, (width - 1).toFloat())
+                val x0 = sourceX.toInt()
+                val x1 = (x0 + 1).coerceAtMost(width - 1)
+                val fx = sourceX - x0
+                val top = normalizedDepth[y0 * width + x0] * (1f - fx) +
+                    normalizedDepth[y0 * width + x1] * fx
+                val bottom = normalizedDepth[y1 * width + x0] * (1f - fx) +
+                    normalizedDepth[y1 * width + x1] * fx
+                output[y * targetWidth + x] = top * (1f - fy) + bottom * fy
+            }
+        }
+        return copy(width = targetWidth, height = targetHeight, normalizedDepth = output)
+    }
 }

@@ -17,6 +17,8 @@ interface PhotoRepository {
     fun observePhotos(filter: RollFilter): Flow<List<PhotoRecord>>
     fun observeLatestPhoto(): Flow<PhotoRecord?>
     suspend fun getById(id: Long): PhotoRecord?
+    /** Optional idempotency lookup used by durable background writers. */
+    suspend fun getByMediaStoreUri(uri: String): PhotoRecord? = null
     suspend fun insert(record: PhotoRecord): Long
     suspend fun deleteById(id: Long)
     suspend fun clearAll()
@@ -52,6 +54,21 @@ interface MediaSaver {
         nativeFinal: Bitmap,
         savePolicy: SavePolicy,
     ): SavedPhotoUris
+}
+
+interface AutoCaptureMediaSaver {
+    suspend fun saveAutoCapture(
+        sourceUri: Uri,
+        captureId: String,
+        nativeOriginal: Bitmap,
+        nativeFinal: Bitmap,
+    ): SavedPhotoUris
+
+    /** Publishes the original JPEG bytes without recompression for recovery paths. */
+    suspend fun saveAutoCaptureJpeg(
+        sourceUri: Uri,
+        captureId: String,
+    ): SavedPhotoUris? = null
 }
 
 interface ModelDownloadRepository {

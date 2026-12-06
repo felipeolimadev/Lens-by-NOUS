@@ -30,6 +30,9 @@ interface PhotoRecordDao {
     @Query("SELECT * FROM photo_records WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): PhotoRecordEntity?
 
+    @Query("SELECT * FROM photo_records WHERE mediaStoreUri = :uri LIMIT 1")
+    suspend fun getByMediaStoreUri(uri: String): PhotoRecordEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: PhotoRecordEntity): Long
 

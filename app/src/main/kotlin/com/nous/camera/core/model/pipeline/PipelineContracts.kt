@@ -5,6 +5,7 @@ import com.nous.camera.core.model.EnhancementPlan
 import com.nous.camera.core.model.EnhancementResult
 import com.nous.camera.core.model.ImageDiagnosis
 import com.nous.camera.core.model.LiveSceneHint
+import com.nous.camera.core.model.OperationType
 import com.nous.camera.core.model.QualityReport
 
 interface ImageAnalyzer {
@@ -31,6 +32,15 @@ data class RouterOutput(
     val enhancedBitmap: Bitmap,
     val activeAccelerator: String,
     val durationMs: Long,
+    val executionTrace: List<OperationExecution> = emptyList(),
+)
+
+enum class OperationExecutionStatus { EXECUTED, SKIPPED, FAILED }
+
+data class OperationExecution(
+    val type: OperationType,
+    val status: OperationExecutionStatus,
+    val detail: String,
 )
 
 interface EnhancementRouter {
@@ -39,6 +49,9 @@ interface EnhancementRouter {
         diagnosis: ImageDiagnosis,
         plan: EnhancementPlan,
     ): RouterOutput
+
+    /** Operations backed by a real local executor in this router instance. */
+    fun supportedOperations(): Set<OperationType> = OperationType.entries.toSet()
 }
 
 data class QualityValidationOutput(
@@ -54,6 +67,7 @@ interface QualityValidator {
         plan: EnhancementPlan,
         activeAccelerator: String,
         totalProcessingMs: Long,
+        applyRecommendedAlpha: Boolean = false,
     ): QualityValidationOutput
 }
 
@@ -75,4 +89,20 @@ interface PhotoEnhancementOrchestrator {
         enhanced: Bitmap,
         alpha: Float,
     ): Bitmap
+}
+
+data class AutomaticEnhancementResult(
+    val enhancement: EnhancementResult,
+    val selectedBitmap: Bitmap,
+    val usedCandidate: Boolean,
+    val selectionReason: String,
+)
+
+/** Opt-in path for capture, preserving the JPEG when the gate rejects a candidate. */
+interface AutomaticPhotoEnhancementOrchestrator {
+    suspend fun enhanceAutomatically(
+        nativeOriginal: Bitmap,
+        previewOriginal: Bitmap,
+        onStageChanged: (ProcessingStage) -> Unit = {},
+    ): AutomaticEnhancementResult
 }

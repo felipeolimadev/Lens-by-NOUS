@@ -3,6 +3,9 @@ package com.nous.camera.engine
 import android.graphics.Bitmap
 import android.os.SystemClock
 import com.nous.camera.core.model.EnhancementResult
+import com.nous.camera.core.model.OperationType
+import com.nous.camera.core.model.pipeline.AutomaticEnhancementResult
+import com.nous.camera.core.model.pipeline.AutomaticPhotoEnhancementOrchestrator
 import com.nous.camera.core.model.pipeline.EnhancementRouter
 import com.nous.camera.core.model.pipeline.ImageAnalyzer
 import com.nous.camera.core.model.pipeline.PhotoEnhancementOrchestrator
@@ -37,26 +40,101 @@ class DefaultPhotoEnhancementOrchestrator(
     private val enhancementRouter: EnhancementRouter,
     private val qualityValidator: QualityValidator,
     private val rawBurstProcessor: RawBurstBitmapProcessor? = null,
-) : PhotoEnhancementOrchestrator, RawAwarePhotoEnhancementOrchestrator {
+) : PhotoEnhancementOrchestrator, RawAwarePhotoEnhancementOrchestrator,
+    AutomaticPhotoEnhancementOrchestrator {
 
     override suspend fun enhance(
         nativeOriginal: Bitmap,
         previewOriginal: Bitmap,
         onStageChanged: (ProcessingStage) -> Unit,
-    ): EnhancementResult = enhanceInternal(nativeOriginal, previewOriginal, onStageChanged, null)
+    ): EnhancementResult = enhanceInternal(
+        nativeOriginal,
+        previewOriginal,
+        onStageChanged,
+        null,
+        applyRecommendedAlpha = false,
+        allowExperimentalBokeh = true,
+    )
+
+    override suspend fun enhanceAutomatically(
+        nativeOriginal: Bitmap,
+        previewOriginal: Bitmap,
+        onStageChanged: (ProcessingStage) -> Unit,
+    ): AutomaticEnhancementResult {
+        val enhancement = enhanceInternal(
+            nativeOriginal = nativeOriginal,
+            previewOriginal = previewOriginal,
+            onStageChanged = onStageChanged,
+            rawCapturePayload = null,
+            applyRecommendedAlpha = true,
+            allowExperimentalBokeh = false,
+        )
+        val candidate = enhancement.nativeEnhanced
+        val report = enhancement.qualityReport
+        val score = if (report.passed) {
+            runCatching { scoreAutomaticCandidate(nativeOriginal, candidate, enhancement.diagnosis) }
+                .getOrDefault(AutomaticCandidateScore(changed = false, improvesObjective = false))
+        } else {
+            AutomaticCandidateScore(changed = false, improvesObjective = false)
+        }
+        val changed = score.changed
+        val improvesObjective = score.improvesObjective
+        val useCandidate = report.passed && changed && improvesObjective
+        val selected = if (useCandidate) {
+            candidate
+        } else {
+            nativeOriginal.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        val selectedPreview = if (useCandidate) {
+            enhancement.enhancedPreview
+        } else {
+            previewOriginal.copy(Bitmap.Config.ARGB_8888, false)
+        }
+        val selectedEnhancement = enhancement.copy(
+            enhancedPreview = selectedPreview,
+            nativeEnhanced = selected,
+        )
+        if (!useCandidate) {
+            if (candidate !== nativeOriginal && !candidate.isRecycled) candidate.recycle()
+            val rejectedPreview = enhancement.enhancedPreview
+            if (rejectedPreview !== previewOriginal && rejectedPreview !== selectedPreview && !rejectedPreview.isRecycled) {
+                rejectedPreview.recycle()
+            }
+        }
+        return AutomaticEnhancementResult(
+            enhancement = selectedEnhancement,
+            selectedBitmap = selected,
+            usedCandidate = useCandidate,
+            selectionReason = when {
+                !report.passed -> "Quality Gate rejeitou a candidata, JPEG preservado."
+                !changed -> "A rota nao produziu mudanca material, JPEG preservado."
+                !improvesObjective -> "A candidata nao superou o JPEG no objetivo fotometrico, JPEG preservado."
+                else -> "Candidata validada pelo Quality Gate e selecionada."
+            },
+        )
+    }
 
     override suspend fun enhanceWithRaw(
         nativeOriginal: Bitmap,
         previewOriginal: Bitmap,
         rawCapturePayload: RawBurstCaptureController.RawCapturePayload,
         onStageChanged: (ProcessingStage) -> Unit,
-    ): EnhancementResult = enhanceInternal(nativeOriginal, previewOriginal, onStageChanged, rawCapturePayload)
+    ): EnhancementResult = enhanceInternal(
+        nativeOriginal,
+        previewOriginal,
+        onStageChanged,
+        rawCapturePayload,
+        applyRecommendedAlpha = false,
+        allowExperimentalBokeh = true,
+    )
 
     private suspend fun enhanceInternal(
         nativeOriginal: Bitmap,
         previewOriginal: Bitmap,
         onStageChanged: (ProcessingStage) -> Unit,
         rawCapturePayload: RawBurstCaptureController.RawCapturePayload?,
+        applyRecommendedAlpha: Boolean,
+        allowExperimentalBokeh: Boolean,
     ): EnhancementResult = withContext(Dispatchers.Default) {
         val totalStartMs = SystemClock.elapsedRealtime()
 
@@ -122,7 +200,15 @@ class DefaultPhotoEnhancementOrchestrator(
             ownedRawPreview?.recycle()
             ownedRawPreview = null
 
-            val plan = decisionEngine.createPlan(analyzedDiagnosis)
+            val plan = decisionEngine.restrictToAvailable(
+                plan = decisionEngine.createPlan(
+                    diagnosis = analyzedDiagnosis,
+                    allowExperimentalBokeh = allowExperimentalBokeh,
+                ),
+                availableOperations = enhancementRouter.supportedOperations().let { supported ->
+                    if (allowExperimentalBokeh) supported else supported - OperationType.OPTICAL_DEPTH_BOKEH
+                },
+            )
 
             onStageChanged(ProcessingStage.ENHANCING)
             val currentRouterOutput = enhancementRouter.process(
@@ -145,6 +231,7 @@ class DefaultPhotoEnhancementOrchestrator(
                 plan = plan,
                 activeAccelerator = activeAccelerator,
                 totalProcessingMs = elapsedBeforeValidation,
+                applyRecommendedAlpha = applyRecommendedAlpha,
             )
             validation = currentValidation
 
@@ -167,6 +254,7 @@ class DefaultPhotoEnhancementOrchestrator(
                 enhancedPreview = enhancedPreview,
                 nativeOriginal = nativeOriginal,
                 nativeEnhanced = currentValidation.validatedBitmap,
+                executionTrace = currentRouterOutput.executionTrace,
             )
         } finally {
             ownedRawPreview?.let { if (!it.isRecycled) it.recycle() }
@@ -182,6 +270,71 @@ class DefaultPhotoEnhancementOrchestrator(
         }
     }
 
+    private fun scoreAutomaticCandidate(
+        original: Bitmap,
+        candidate: Bitmap,
+        diagnosis: com.nous.camera.core.model.ImageDiagnosis,
+    ): AutomaticCandidateScore {
+        if (original.width != candidate.width || original.height != candidate.height) {
+            return AutomaticCandidateScore(changed = false, improvesObjective = false)
+        }
+        val scale = minOf(1f, MAX_AUTOMATIC_SCORE_EDGE.toFloat() / maxOf(original.width, original.height))
+        val proxyWidth = (original.width * scale).roundToInt().coerceAtLeast(1)
+        val proxyHeight = (original.height * scale).roundToInt().coerceAtLeast(1)
+        var originalProxy: Bitmap? = null
+        var candidateProxy: Bitmap? = null
+        try {
+            originalProxy = if (proxyWidth == original.width && proxyHeight == original.height) {
+                original
+            } else {
+                Bitmap.createScaledBitmap(original, proxyWidth, proxyHeight, true)
+            }
+            candidateProxy = if (proxyWidth == candidate.width && proxyHeight == candidate.height) {
+                candidate
+            } else {
+                Bitmap.createScaledBitmap(candidate, proxyWidth, proxyHeight, true)
+            }
+            val originalPixels = bitmapPixels(checkNotNull(originalProxy))
+            val candidatePixels = bitmapPixels(checkNotNull(candidateProxy))
+            val changed = hasMaterialDifference(originalPixels, candidatePixels)
+            val improvesObjective = changed && AutomaticCandidateScoring.isImprovement(
+                originalArgb = originalPixels,
+                candidateArgb = candidatePixels,
+                width = proxyWidth,
+                height = proxyHeight,
+                diagnosis = diagnosis,
+            )
+            return AutomaticCandidateScore(changed, improvesObjective)
+        } finally {
+            originalProxy?.let { if (it !== original && !it.isRecycled) it.recycle() }
+            candidateProxy?.let {
+                if (it !== candidate && it !== originalProxy && !it.isRecycled) it.recycle()
+            }
+        }
+    }
+    private fun hasMaterialDifference(originalPixels: IntArray, candidatePixels: IntArray): Boolean {
+        if (originalPixels.size != candidatePixels.size || originalPixels.isEmpty()) return false
+        var changed = 0
+        for (i in originalPixels.indices) {
+            val o = originalPixels[i]
+            val c = candidatePixels[i]
+            val delta = abs(((o ushr 16) and 0xFF) - ((c ushr 16) and 0xFF)) +
+                abs(((o ushr 8) and 0xFF) - ((c ushr 8) and 0xFF)) +
+                abs((o and 0xFF) - (c and 0xFF))
+            if (delta >= 3) changed++
+        }
+        return changed >= maxOf(1, originalPixels.size / 1000)
+    }
+
+    private fun bitmapPixels(bitmap: Bitmap): IntArray = IntArray(bitmap.width * bitmap.height).also {
+        bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+    }
+
+    private data class AutomaticCandidateScore(val changed: Boolean, val improvesObjective: Boolean)
+
+    private companion object {
+        const val MAX_AUTOMATIC_SCORE_EDGE = 512
+    }
     override fun blendForExport(
         original: Bitmap,
         enhanced: Bitmap,

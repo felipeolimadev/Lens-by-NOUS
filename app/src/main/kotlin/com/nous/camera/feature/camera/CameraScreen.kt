@@ -7,11 +7,8 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
-import android.hardware.camera2.CameraCaptureSession
-import android.hardware.camera2.CaptureRequest
-import android.hardware.camera2.CaptureResult
-import android.hardware.camera2.TotalCaptureResult
 import android.provider.Settings
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,9 +21,6 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
-import androidx.camera.camera2.interop.Camera2CameraInfo
-import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -79,7 +73,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -112,6 +105,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.nous.camera.core.autocapture.AutoCaptureCoordinator
+import com.nous.camera.core.database.AutoCaptureJobState
 import com.nous.camera.core.designsystem.OpticalDimensions
 import com.nous.camera.core.designsystem.components.CameraPermissionDeniedCard
 import com.nous.camera.core.designsystem.components.CameraPermissionPrimingCard
@@ -126,15 +121,9 @@ import com.nous.camera.core.model.LiveSceneHint
 import com.nous.camera.core.model.NormalizedRect
 import com.nous.camera.core.model.PhotoRecord
 import com.nous.camera.core.model.SceneProfile
-import com.nous.camera.engine.raw.RawBurstCaptureController
-import com.nous.camera.engine.raw.RawCaptureSupport
-import com.nous.camera.engine.raw.RawCapturePayloadStore
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.nio.ByteBuffer
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -145,11 +134,10 @@ import kotlin.math.roundToInt
  * Tela principal do visor óptico (CameraScreen) integrada ao CameraX,
  * diagnóstico ao vivo em 4 fps e importação via Photo Picker.
  */
-@OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
-    rawCapturePayloadStore: RawCapturePayloadStore,
+    autoCaptureCoordinator: AutoCaptureCoordinator,
     onPhotoReadyForReveal: (uri: String, isImported: Boolean) -> Unit,
     onOpenRoll: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -160,6 +148,7 @@ fun CameraScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val latestPhoto by viewModel.latestPhoto.collectAsStateWithLifecycle()
     val showFramingGrid by viewModel.showFramingGrid.collectAsStateWithLifecycle()
+    var pendingLegacyPermissionAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val currentOnPhotoReady by rememberUpdatedState(onPhotoReadyForReveal)
 
@@ -181,11 +170,56 @@ fun CameraScreen(
         )
     }
 
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {
+        val action = pendingLegacyPermissionAction
+        pendingLegacyPermissionAction = null
+        action?.invoke()
+    }
+
     val pickVisualMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { selectedUri ->
         if (selectedUri != null) {
             currentOnPhotoReady(selectedUri.toString(), true)
+        }
+    }
+
+    LaunchedEffect(autoCaptureCoordinator) {
+        autoCaptureCoordinator.latest.collect { status ->
+            if (status == null) return@collect
+            val currentJobId = when (val state = viewModel.uiState.value) {
+                is CameraUiState.Ready -> state.autoCaptureJobId
+                is CameraUiState.Capturing -> state.autoCaptureJobId
+                else -> null
+            }
+            if (currentJobId == null) {
+                viewModel.onAutoCaptureJobQueued(status.id)
+            } else if (status.id != currentJobId) {
+                return@collect
+            }
+            status.originalUri?.let { source ->
+                viewModel.onAutoCaptureSourceRetained(source, status.thumbnailUri)
+            }
+            when (status.state) {
+                AutoCaptureJobState.SAVED,
+                AutoCaptureJobState.FALLBACK_SAVED -> status.outputUri?.let { uri ->
+                    viewModel.onAutoCaptureSaved(
+                        savedUri = uri,
+                        revealUri = status.originalUri ?: uri,
+                    )
+                }
+                AutoCaptureJobState.FAILED -> viewModel.onAutoCaptureFailed(
+                    if (needsLegacyWritePermission(context)) {
+                        "A foto ficou guardada neste dispositivo, mas não foi publicada na galeria. Toque em Tentar novamente para permitir o salvamento."
+                    } else {
+                        status.errorMessage ?: "A foto ficou guardada neste dispositivo, mas não foi possível publicá-la na galeria."
+                    },
+                )
+                AutoCaptureJobState.QUEUED,
+                AutoCaptureJobState.PROCESSING -> Unit
+            }
         }
     }
 
@@ -222,26 +256,18 @@ fun CameraScreen(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val captureExecutor = remember { Executors.newSingleThreadExecutor() }
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
-    val captureScope = rememberCoroutineScope()
-    val rawCaptureController = remember(context) { RawBurstCaptureController(context) }
 
     var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
-    var boundCameraId by remember { mutableStateOf<String?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
-    val latestJpegCaptureMetadata = remember {
-        AtomicReference<RawBurstCaptureController.JpegCaptureMetadata?>(null)
-    }
 
     DisposableEffect(Unit) {
         onDispose {
             runCatching { boundProvider?.unbindAll() }
             boundCamera = null
-            boundCameraId = null
             imageCapture = null
             analysisExecutor.shutdown()
             captureExecutor.shutdown()
-            rawCaptureController.close()
         }
     }
 
@@ -260,11 +286,7 @@ fun CameraScreen(
         is CameraUiState.Capturing -> state.exposureBiasIndex
         else -> 0
     }
-    val rebindGeneration = when (val state = uiState) {
-        is CameraUiState.Ready -> state.rebindGeneration
-        is CameraUiState.Capturing -> state.rebindGeneration
-        else -> 0
-    }
+    val rebindGeneration = 0
 
     LaunchedEffect(activeLensFacing, rebindGeneration, lifecycleOwner) {
         val lensFacing = activeLensFacing ?: return@LaunchedEffect
@@ -290,30 +312,6 @@ fun CameraScreen(
         val captureUseCaseBuilder = ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             .setFlashMode(activeFlashMode.toCameraXFlashMode())
-        Camera2Interop.Extender(captureUseCaseBuilder)
-            .setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
-                override fun onCaptureCompleted(
-                    session: CameraCaptureSession,
-                    request: CaptureRequest,
-                    result: TotalCaptureResult,
-                ) {
-                    val isStillCapture = request.get(CaptureRequest.CONTROL_CAPTURE_INTENT) ==
-                        CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
-                    if (!isStillCapture) return
-                    val sensorTimestampNs = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
-                    val exposureTimeNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: return
-                    val sensitivityIso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: return
-                    val flashFired = result.get(CaptureResult.FLASH_STATE) == CaptureResult.FLASH_STATE_FIRED
-                    latestJpegCaptureMetadata.set(
-                        RawBurstCaptureController.JpegCaptureMetadata(
-                            sensorTimestampNs = sensorTimestampNs,
-                            exposureTimeNs = exposureTimeNs,
-                            sensitivityIso = sensitivityIso,
-                            flashFired = flashFired,
-                        ),
-                    )
-                }
-            })
         val captureUseCase = captureUseCaseBuilder.build()
 
         val analysisUseCase = ImageAnalysis.Builder()
@@ -407,7 +405,6 @@ fun CameraScreen(
                 analysisUseCase,
             )
             boundCamera = camera
-            boundCameraId = Camera2CameraInfo.from(camera.cameraInfo).cameraId
             imageCapture = captureUseCase
 
             val exposureState = camera.cameraInfo.exposureState
@@ -420,7 +417,6 @@ fun CameraScreen(
             }
         } catch (error: Throwable) {
             boundCamera = null
-            boundCameraId = null
             imageCapture = null
             viewModel.onHardwareError(
                 error.message ?: "A câmera pode estar em uso por outro aplicativo.",
@@ -432,7 +428,6 @@ fun CameraScreen(
         onDispose {
             if (activeLensFacing == null) {
                 boundCamera = null
-                boundCameraId = null
                 imageCapture = null
             }
         }
@@ -489,24 +484,42 @@ fun CameraScreen(
         },
         onExposureBiasChange = viewModel::onExposureBiasChange,
         onDismissCaptureError = viewModel::onDismissCaptureError,
-        onShutterClick = {
-            val capture = imageCapture
-            val readyUiState = uiState as? CameraUiState.Ready ?: return@CameraScreenContent
-            if (capture == null) {
-                return@CameraScreenContent
+        onDismissAutoCaptureError = viewModel::onDismissAutoCaptureError,
+        onRetryAutoCapture = {
+            val jobId = when (val state = viewModel.uiState.value) {
+                is CameraUiState.Ready -> state.autoCaptureJobId
+                is CameraUiState.Capturing -> state.autoCaptureJobId
+                else -> null
             }
-            val expectedCameraId = boundCameraId
-            latestJpegCaptureMetadata.set(null)
-            val shouldAttemptRaw = activeLensFacing == CameraLensFacing.BACK &&
-                expectedCameraId != null &&
-                RawCaptureSupport.isSceneEligible(readyUiState.liveSceneHint?.profile)
+            val coordinator = autoCaptureCoordinator
+            if (jobId != null) {
+                val retry = {
+                    viewModel.onAutoCaptureRetryStarted()
+                    coordinator.retry(jobId)
+                }
+                if (needsLegacyWritePermission(context)) {
+                    pendingLegacyPermissionAction = retry
+                    legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                } else {
+                    retry()
+                }
+            }
+        },
+        onOpenLatestCapture = { uri -> currentOnPhotoReady(uri, false) },
+        onShutterClick = {
+            val captureJpeg: () -> Unit = captureJpeg@{
+            val capture = imageCapture
+            val readyUiState = uiState as? CameraUiState.Ready ?: return@captureJpeg
+            if (capture == null) {
+                return@captureJpeg
+            }
             val (tempFile, contentUri) = try {
                 viewModel.createCaptureFile()
             } catch (error: Throwable) {
                 viewModel.onCaptureFailed(
                     error.message ?: "Não foi possível criar arquivo temporário de captura.",
                 )
-                return@CameraScreenContent
+                return@captureJpeg
             }
             viewModel.onCaptureStarted()
             val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
@@ -516,43 +529,11 @@ fun CameraScreen(
                 object : ImageCapture.OnImageSavedCallback {
                     override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                         val jpegUri = contentUri.toString()
-                        val jpegCaptureMetadata = latestJpegCaptureMetadata.getAndSet(null)
-                        if (activeLensFacing != CameraLensFacing.BACK) {
-                            mainExecutor.execute {
-                                viewModel.onCaptureReset()
-                                currentOnPhotoReady(jpegUri, false)
-                            }
-                            return
-                        }
-
-                        if (!shouldAttemptRaw ||
-                            !RawCaptureSupport.isValidJpegCaptureMetadata(jpegCaptureMetadata)
-                        ) {
-                            mainExecutor.execute {
-                                viewModel.onCaptureReset()
-                                currentOnPhotoReady(jpegUri, false)
-                            }
-                            return
-                        }
-
-                        // Camera2 RAW owns the device session exclusively. JPEG is already safe,
-                        // so any RAW incompatibility, timeout, or failure can immediately fall back to it.
                         mainExecutor.execute {
-                            boundProvider?.unbindAll()
-                            captureScope.launch(Dispatchers.IO) {
-                                val rawPayload = rawCaptureController.captureOptional(
-                                    jpegUri = jpegUri,
-                                    jpegCaptureMetadata = jpegCaptureMetadata,
-                                    expectedCameraId = expectedCameraId,
-                                )
-                                if (rawPayload != null) {
-                                    rawCapturePayloadStore.put(rawPayload)
-                                }
-                                mainExecutor.execute {
-                                    viewModel.onCaptureReset(rebindCamera = true)
-                                    currentOnPhotoReady(jpegUri, false)
-                                }
-                            }
+                            viewModel.onJpegCaptureSaved(jpegUri)
+                            viewModel.onAutoCaptureJobQueued(
+                                autoCaptureCoordinator.enqueue(contentUri).id,
+                            )
                         }
                     }
 
@@ -566,6 +547,13 @@ fun CameraScreen(
                     }
                 },
             )
+            }
+            if (needsLegacyWritePermission(context)) {
+                pendingLegacyPermissionAction = captureJpeg
+                legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            } else {
+                captureJpeg()
+            }
         },
         onRetryCamera = viewModel::onRetryCamera,
         modifier = modifier,
@@ -596,6 +584,9 @@ fun CameraScreenContent(
     onTapToFocus: (normalizedX: Float, normalizedY: Float, rawX: Float, rawY: Float) -> Unit,
     onExposureBiasChange: (Int) -> Unit,
     onDismissCaptureError: () -> Unit,
+    onDismissAutoCaptureError: () -> Unit = {},
+    onRetryAutoCapture: () -> Unit = {},
+    onOpenLatestCapture: (String) -> Unit = {},
     onShutterClick: () -> Unit,
     onRetryCamera: () -> Unit,
     modifier: Modifier = Modifier,
@@ -650,6 +641,9 @@ fun CameraScreenContent(
                 onTapToFocus = onTapToFocus,
                 onExposureBiasChange = onExposureBiasChange,
                 onDismissCaptureError = onDismissCaptureError,
+                onDismissAutoCaptureError = onDismissAutoCaptureError,
+                onRetryAutoCapture = onRetryAutoCapture,
+                onOpenLatestCapture = onOpenLatestCapture,
                 onShutterClick = onShutterClick,
                 viewfinderContent = viewfinderContent,
                 modifier = modifier,
@@ -704,6 +698,9 @@ private fun ActiveViewfinderScaffold(
     onTapToFocus: (normalizedX: Float, normalizedY: Float, rawX: Float, rawY: Float) -> Unit,
     onExposureBiasChange: (Int) -> Unit,
     onDismissCaptureError: () -> Unit,
+    onDismissAutoCaptureError: () -> Unit,
+    onRetryAutoCapture: () -> Unit,
+    onOpenLatestCapture: (String) -> Unit,
     onShutterClick: () -> Unit,
     viewfinderContent: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -751,6 +748,26 @@ private fun ActiveViewfinderScaffold(
         else -> CameraUiState.DEFAULT_EXPOSURE_STEP_EV
     }
     val captureErrorMessage = (uiState as? CameraUiState.Ready)?.captureErrorMessage
+    val latestCaptureUri = when (uiState) {
+        is CameraUiState.Ready -> uiState.latestCaptureUri
+        is CameraUiState.Capturing -> uiState.latestCaptureUri
+        else -> null
+    }
+    val latestCaptureSourceUri = when (uiState) {
+        is CameraUiState.Ready -> uiState.latestCaptureSourceUri
+        is CameraUiState.Capturing -> uiState.latestCaptureSourceUri
+        else -> null
+    }
+    val autoSaveStatus = when (uiState) {
+        is CameraUiState.Ready -> uiState.autoSaveStatus
+        is CameraUiState.Capturing -> uiState.autoSaveStatus
+        else -> AutoSaveStatus.IDLE
+    }
+    val autoSaveErrorMessage = when (uiState) {
+        is CameraUiState.Ready -> uiState.autoSaveErrorMessage
+        is CameraUiState.Capturing -> uiState.autoSaveErrorMessage
+        else -> null
+    }
 
     Box(
         modifier = modifier
@@ -763,6 +780,7 @@ private fun ActiveViewfinderScaffold(
                 liveSceneHint = liveSceneHint,
                 controlsEnabled = isReady,
                 onCycleFlashMode = onCycleFlashMode,
+                onImportFromGalleryClick = onImportFromGalleryClick,
                 onOpenRoll = onOpenRoll,
                 onOpenSettings = onOpenSettings,
             )
@@ -793,6 +811,17 @@ private fun ActiveViewfinderScaffold(
                     )
                 }
 
+                if (autoSaveErrorMessage != null) {
+                    CaptureErrorBanner(
+                        message = autoSaveErrorMessage,
+                        onDismiss = onDismissAutoCaptureError,
+                        onRetry = onRetryAutoCapture,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = spacing.s4, vertical = spacing.s2),
+                    )
+                }
+
                 if (focusReticle != null && focusReticle.isVisible) {
                     ExposureBiasControlBar(
                         exposureIndex = exposureBiasIndex,
@@ -809,10 +838,13 @@ private fun ActiveViewfinderScaffold(
 
             CameraBottomDock(
                 latestPhoto = latestPhoto,
+                latestCaptureUri = latestCaptureUri,
+                latestCaptureSourceUri = latestCaptureSourceUri,
                 lensFacing = lensFacing,
                 isReady = isReady,
                 isCapturing = isCapturing,
-                onImportFromGalleryClick = onImportFromGalleryClick,
+                autoSaveStatus = autoSaveStatus,
+                onOpenLatestCapture = onOpenLatestCapture,
                 onShutterClick = onShutterClick,
                 onToggleCameraLens = onToggleCameraLens,
             )
@@ -826,6 +858,7 @@ private fun CameraTopBar(
     liveSceneHint: LiveSceneHint?,
     controlsEnabled: Boolean,
     onCycleFlashMode: () -> Unit,
+    onImportFromGalleryClick: () -> Unit,
     onOpenRoll: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -857,6 +890,26 @@ private fun CameraTopBar(
         horizontalArrangement = Arrangement.spacedBy(spacing.s2),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        IconButton(
+            onClick = onImportFromGalleryClick,
+            enabled = controlsEnabled,
+            modifier = Modifier
+                .sizeIn(
+                    minWidth = OpticalDimensions.touchTargetMin,
+                    minHeight = OpticalDimensions.touchTargetMin,
+                )
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "Importar foto da galeria"
+                },
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.PhotoLibrary,
+                contentDescription = null,
+                tint = opticalColors.cornerReticle,
+            )
+        }
+
         Row(
             modifier = Modifier
                 .sizeIn(
@@ -1213,6 +1266,7 @@ private fun ExposureBiasControlBar(
 private fun CaptureErrorBanner(
     message: String,
     onDismiss: () -> Unit,
+    onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val spacing = MaterialTheme.spacing
@@ -1227,31 +1281,50 @@ private fun CaptureErrorBanner(
             color = opticalColors.negativeTone,
         ),
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = spacing.s3, vertical = spacing.s2),
-            horizontalArrangement = Arrangement.spacedBy(spacing.s2),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(spacing.s1),
         ) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
                 color = opticalColors.cornerReticle,
-                modifier = Modifier.weight(1f),
             )
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.sizeIn(
-                    minWidth = OpticalDimensions.touchTargetMin,
-                    minHeight = OpticalDimensions.touchTargetMin,
-                ),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "Fechar",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                if (onRetry != null) {
+                    TextButton(
+                        onClick = onRetry,
+                        modifier = Modifier.sizeIn(
+                            minWidth = OpticalDimensions.touchTargetMin,
+                            minHeight = OpticalDimensions.touchTargetMin,
+                        ),
+                    ) {
+                        Text(
+                            text = "Tentar novamente",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = opticalColors.cornerReticle,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.sizeIn(
+                        minWidth = OpticalDimensions.touchTargetMin,
+                        minHeight = OpticalDimensions.touchTargetMin,
+                    ),
+                ) {
+                    Text(
+                        text = "Fechar",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = opticalColors.cornerReticle,
+                    )
+                }
             }
         }
     }
@@ -1261,10 +1334,13 @@ private fun CaptureErrorBanner(
 @Composable
 private fun CameraBottomDock(
     latestPhoto: PhotoRecord?,
+    latestCaptureUri: String?,
+    latestCaptureSourceUri: String?,
     lensFacing: CameraLensFacing,
     isReady: Boolean,
     isCapturing: Boolean,
-    onImportFromGalleryClick: () -> Unit,
+    autoSaveStatus: AutoSaveStatus,
+    onOpenLatestCapture: (String) -> Unit,
     onShutterClick: () -> Unit,
     onToggleCameraLens: () -> Unit,
 ) {
@@ -1278,7 +1354,7 @@ private fun CameraBottomDock(
         label = "lensFlipRotation",
     )
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(opticalColors.viewfinderOverlay)
@@ -1286,55 +1362,98 @@ private fun CameraBottomDock(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
             )
             .padding(horizontal = spacing.s6, vertical = spacing.s4),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(
-            modifier = Modifier
-                .size(OpticalDimensions.thumbnailSize)
-                .clip(MaterialTheme.shapes.extraSmall)
-                .semantics(mergeDescendants = true) {
-                    role = Role.Button
-                    contentDescription = "Importar foto da galeria"
-                }
-                .clickable(enabled = isReady, onClick = onImportFromGalleryClick),
-            color = opticalColors.scrimStrong,
-            shape = MaterialTheme.shapes.extraSmall,
-            border = BorderStroke(
-                width = OpticalDimensions.hairline,
-                color = opticalColors.cornerReticle,
-            ),
+        Column(
+            modifier = Modifier.align(Alignment.CenterStart),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
+            Surface(
+                modifier = Modifier
+                    .size(OpticalDimensions.thumbnailSize)
+                    .clip(MaterialTheme.shapes.extraSmall)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = if (latestCaptureUri != null) {
+                            "Abrir original da última captura para revelar"
+                        } else {
+                            "Nenhuma fotografia capturada"
+                        }
+                    }
+                    .clickable(
+                        enabled = isReady && latestCaptureUri != null,
+                        onClick = {
+                            (latestCaptureSourceUri ?: latestCaptureUri)?.let(onOpenLatestCapture)
+                        },
+                    ),
+                color = opticalColors.scrimStrong,
+                shape = MaterialTheme.shapes.extraSmall,
+                border = BorderStroke(
+                    width = OpticalDimensions.hairline,
+                    color = opticalColors.cornerReticle,
+                ),
             ) {
-                if (latestPhoto != null) {
-                    AsyncImage(
-                        model = latestPhoto.mediaStoreUri,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.PhotoLibrary,
-                        contentDescription = null,
-                        tint = opticalColors.cornerReticle,
-                        modifier = Modifier.size(OpticalDimensions.iconMedium),
-                    )
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (latestCaptureUri != null) {
+                        AsyncImage(
+                            model = latestCaptureUri,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else if (latestPhoto != null) {
+                        AsyncImage(
+                            model = latestPhoto.mediaStoreUri,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.PhotoLibrary,
+                            contentDescription = null,
+                            tint = opticalColors.cornerReticle,
+                            modifier = Modifier.size(OpticalDimensions.iconMedium),
+                        )
+                    }
                 }
+            }
+            if (latestCaptureSourceUri != null) {
+                Text(
+                    text = "Revelar original",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = opticalColors.cornerReticle,
+                )
             }
         }
 
-        ShutterButton(
-            onClick = onShutterClick,
-            enabled = isReady,
-            isCapturing = isCapturing,
-        )
+        Column(
+            modifier = Modifier.align(Alignment.Center),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (autoSaveStatus == AutoSaveStatus.SAVING) {
+                Text(
+                    text = "Salvando",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = opticalColors.cornerReticle,
+                    modifier = Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+                )
+            }
+
+            ShutterButton(
+                onClick = onShutterClick,
+                enabled = isReady,
+                isCapturing = isCapturing,
+            )
+        }
 
         Surface(
             modifier = Modifier
+                .align(Alignment.CenterEnd)
                 .size(OpticalDimensions.thumbnailSize)
                 .clip(MaterialTheme.shapes.medium)
                 .semantics(mergeDescendants = true) {
@@ -1379,6 +1498,13 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+
+private fun needsLegacyWritePermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT in Build.VERSION_CODES.O..Build.VERSION_CODES.P &&
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+        ) != PackageManager.PERMISSION_GRANTED
 
 private suspend fun awaitCameraProvider(context: Context): ProcessCameraProvider =
     suspendCancellableCoroutine { continuation ->

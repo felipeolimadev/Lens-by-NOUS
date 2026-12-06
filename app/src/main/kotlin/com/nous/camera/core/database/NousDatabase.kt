@@ -43,14 +43,15 @@ class NousDatabaseConverters {
  * Banco de dados local Room do NOUS-Camera.
  */
 @Database(
-    entities = [PhotoRecordEntity::class],
-    version = 1,
+    entities = [PhotoRecordEntity::class, AutoCaptureJobEntity::class],
+    version = 2,
     exportSchema = false,
 )
 @TypeConverters(NousDatabaseConverters::class)
 abstract class NousDatabase : RoomDatabase() {
 
     abstract fun photoRecordDao(): PhotoRecordDao
+    abstract fun autoCaptureJobDao(): AutoCaptureJobDao
 
     companion object {
         private const val DATABASE_NAME = "nous_camera.db"
@@ -60,6 +61,28 @@ abstract class NousDatabase : RoomDatabase() {
                 context.applicationContext,
                 NousDatabase::class.java,
                 DATABASE_NAME,
-            ).build()
+            ).addMigrations(MIGRATION_1_2).build()
+
+        val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE IF NOT EXISTS auto_capture_jobs (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        sourceUri TEXT NOT NULL,
+                        state TEXT NOT NULL,
+                        outputUri TEXT,
+                        originalUri TEXT,
+                        errorMessage TEXT,
+                        createdAtEpochMs INTEGER NOT NULL,
+                        updatedAtEpochMs INTEGER NOT NULL,
+                        attempts INTEGER NOT NULL
+                    )""".trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_auto_capture_jobs_sourceUri " +
+                        "ON auto_capture_jobs(sourceUri)",
+                )
+            }
+        }
     }
 }
