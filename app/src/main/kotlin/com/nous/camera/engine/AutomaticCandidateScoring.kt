@@ -8,6 +8,39 @@ import kotlin.math.sqrt
 
 /** Pure, diagnosis-conditioned objective for point-and-shoot selection. */
 object AutomaticCandidateScoring {
+    /** Higher is better; all competing candidates must use the same original frame. */
+    fun objectiveScore(
+        originalArgb: IntArray,
+        candidateArgb: IntArray,
+        width: Int,
+        height: Int,
+        diagnosis: ImageDiagnosis,
+    ): Float? {
+        if (width <= 0 || height <= 0 || originalArgb.size != width * height || candidateArgb.size != width * height) {
+            return null
+        }
+        val original = measure(originalArgb, width, height, diagnosis)
+        val candidate = measure(candidateArgb, width, height, diagnosis)
+        if (isBacklit(diagnosis)) {
+            val subjectTarget = (original.subjectMean + 0.16f).coerceAtMost(BACKLIT_SUBJECT_TARGET)
+            val error = abs(candidate.subjectMean - subjectTarget) +
+                abs(candidate.backgroundMean - diagnosis.backgroundLuminance) * 0.35f
+            return -error - candidate.highlightClipRatio * 2.4f
+        }
+        val lowLight = diagnosis.isNightScene || diagnosis.isIntentionalLowKeyNight ||
+            diagnosis.sceneProfile == com.nous.camera.core.model.SceneProfile.LOW_LIGHT ||
+            diagnosis.sceneProfile == com.nous.camera.core.model.SceneProfile.PORTRAIT_LOW_LIGHT
+        val targetMean = when {
+            lowLight && !diagnosis.isIntentionalLowKeyNight && (diagnosis.meanLuminance < 0.38f || diagnosis.shadowClipRatio > 0.08f) ->
+                (diagnosis.meanLuminance + LOW_LIGHT_LIFT_TARGET).coerceAtMost(0.44f)
+            diagnosis.isIntentionalLowKeyNight -> diagnosis.meanLuminance
+            !lowLight && diagnosis.meanLuminance < 0.42f -> (diagnosis.meanLuminance + GENERAL_LIFT_TARGET).coerceAtMost(0.58f)
+            diagnosis.highlightClipRatio > 0.03f -> 0.72f
+            else -> diagnosis.meanLuminance
+        }
+        return exposureScore(candidate, targetMean, lowLight, diagnosis)
+    }
+
     fun isImprovement(
         originalArgb: IntArray,
         candidateArgb: IntArray,
@@ -28,9 +61,15 @@ object AutomaticCandidateScoring {
         val lowLight = diagnosis.isNightScene || diagnosis.isIntentionalLowKeyNight ||
             diagnosis.sceneProfile == com.nous.camera.core.model.SceneProfile.LOW_LIGHT ||
             diagnosis.sceneProfile == com.nous.camera.core.model.SceneProfile.PORTRAIT_LOW_LIGHT
+        val clearlyNoisyBrightScene = !lowLight &&
+            maxOf(diagnosis.noiseEstimate, diagnosis.residualNoiseLevel) >= BRIGHT_NOISE_THRESHOLD
         if (lowLight && candidate.highFrequencyNoise > original.highFrequencyNoise + MAX_LOW_LIGHT_NOISE_INCREASE) {
             return false
         }
+        if (clearlyNoisyBrightScene &&
+            (abs(candidate.mean - original.mean) > MAX_BRIGHT_RESTORATION_LUMA_DRIFT ||
+                original.highFrequencyNoise - candidate.highFrequencyNoise < MIN_BRIGHT_NOISE_REDUCTION)
+        ) return false
 
         if (isBacklit(diagnosis)) {
             val subjectGain = candidate.subjectMean - original.subjectMean
@@ -64,8 +103,14 @@ object AutomaticCandidateScoring {
             diagnosis.p05Luminance
         }
         val shadowError = abs(metrics.p05 - shadowTarget)
+        val highNoise = maxOf(diagnosis.noiseEstimate, diagnosis.residualNoiseLevel) >= BRIGHT_NOISE_THRESHOLD
+        val noiseWeight = when {
+            lowLight -> 0.8f
+            highNoise -> 0.55f
+            else -> 0.15f
+        }
         return -(meanError * 0.7f + shadowError * if (lowLight) 0.45f else 0.20f) -
-            metrics.highlightClipRatio * 2.4f - metrics.highFrequencyNoise * if (lowLight) 0.8f else 0.15f
+            metrics.highlightClipRatio * 2.4f - metrics.highFrequencyNoise * noiseWeight
     }
 
     private fun isBacklit(diagnosis: ImageDiagnosis): Boolean {
@@ -169,4 +214,7 @@ object AutomaticCandidateScoring {
     private const val LOW_LIGHT_SHADOW_LIFT = 0.06f
     private const val GENERAL_LIFT_TARGET = 0.12f
     private const val MAX_LOW_LIGHT_NOISE_INCREASE = 0.012f
+    private const val BRIGHT_NOISE_THRESHOLD = 0.030f
+    private const val MAX_BRIGHT_RESTORATION_LUMA_DRIFT = 0.025f
+    private const val MIN_BRIGHT_NOISE_REDUCTION = 0.005f
 }

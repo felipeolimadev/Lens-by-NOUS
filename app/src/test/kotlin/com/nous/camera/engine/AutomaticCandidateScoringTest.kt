@@ -46,6 +46,22 @@ class AutomaticCandidateScoringTest {
         assertThat(AutomaticCandidateScoring.isImprovement(original, IntArray(16), 8, 8, diagnosis)).isFalse()
     }
 
+    @Test
+    fun brightNoisyRestorationMustReduceNoiseWithoutChangingExposure() {
+        val diagnosis = diagnosis(0.60f).copy(
+            noiseEstimate = 0.035f,
+            residualNoiseLevel = 0.035f,
+            sceneProfile = SceneProfile.BALANCED,
+            isNightScene = false,
+        )
+        val original = IntArray(64) { index -> gray(if (index % 2 == 0) 0.50f else 0.70f) }
+        val denoised = IntArray(64) { gray(0.60f) }
+        val denoisedAndBrightened = IntArray(64) { gray(0.66f) }
+
+        assertThat(AutomaticCandidateScoring.isImprovement(original, denoised, 8, 8, diagnosis)).isTrue()
+        assertThat(AutomaticCandidateScoring.isImprovement(original, denoisedAndBrightened, 8, 8, diagnosis)).isFalse()
+    }
+
     private fun diagnosis(mean: Float, backlit: Boolean = false) = ImageDiagnosis(
         width = 8,
         height = 8,

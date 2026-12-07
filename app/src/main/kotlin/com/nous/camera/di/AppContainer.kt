@@ -24,10 +24,13 @@ import com.nous.camera.engine.analyzer.DefaultImageAnalyzer
 import com.nous.camera.engine.analyzer.LiteRtSubjectSegmenter
 import com.nous.camera.engine.analyzer.MlKitFaceAnalyzer
 import com.nous.camera.engine.decision.DecisionEngine
+import com.nous.camera.engine.generative.AutomaticDistractionRemoval
+import com.nous.camera.engine.generative.MiganOnnxInpainter
 import com.nous.camera.engine.modelhub.HuggingFaceModelRepository
 import com.nous.camera.engine.quality.DefaultQualityValidator
 import com.nous.camera.engine.raw.RawCapturePayloadStore
 import com.nous.camera.engine.raw.HdrPlusRawBurstBitmapProcessor
+import com.nous.camera.engine.restoration.OnnxRealEsrganRestoration
 import com.nous.camera.engine.router.DefaultEnhancementRouter
 import com.nous.camera.engine.router.AdaptivePhotoNetRunner
 import com.nous.camera.engine.router.LiteRtVdsrDetailRunner
@@ -43,6 +46,8 @@ import com.nous.camera.feature.camera.CameraViewModel
 import com.nous.camera.feature.reveal.RevealViewModel
 import com.nous.camera.feature.roll.RollViewModel
 import com.nous.camera.feature.settings.SettingsViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 
 /**
  * Container manual de dependências offline do NOUS-Camera.
@@ -92,6 +97,25 @@ class AppContainer(context: Context) {
 
     val rawBurstBitmapProcessor: HdrPlusRawBurstBitmapProcessor by lazy {
         HdrPlusRawBurstBitmapProcessor(appContext)
+    }
+
+    val miganOnnxInpainter: MiganOnnxInpainter by lazy {
+        MiganOnnxInpainter(appContext)
+    }
+
+    val distractionRemoval: AutomaticDistractionRemoval by lazy {
+        AutomaticDistractionRemoval(miganOnnxInpainter)
+    }
+
+    val localImageRestoration: OnnxRealEsrganRestoration by lazy {
+        OnnxRealEsrganRestoration(
+            resolveModelPath = {
+                modelDownloadRepository.resolveInstalledModelPath(NeuralModelId.REAL_ESRGAN_GENERAL_X4V3)
+                    ?: runBlocking(Dispatchers.IO) {
+                        modelDownloadRepository.ensureBundledModelAvailable(NeuralModelId.REAL_ESRGAN_GENERAL_X4V3)
+                    }
+            },
+        )
     }
 
     val modelDownloadRepository: HuggingFaceModelRepository by lazy {
@@ -259,6 +283,8 @@ class AppContainer(context: Context) {
             enhancementRouter = enhancementRouter,
             qualityValidator = qualityValidator,
             rawBurstProcessor = rawBurstBitmapProcessor,
+            distractionRemoval = distractionRemoval,
+            localImageRestoration = localImageRestoration,
         )
     }
 
