@@ -42,6 +42,7 @@ class RevealViewModel(
     private val photoRepository: PhotoRepository,
     private val preferencesRepository: PreferencesRepository,
     private val diagnosticExporter: ProcessingDiagnosticExporter,
+    private val recordDiagnostic: suspend (Uri, Boolean, com.nous.camera.core.model.EnhancementResult) -> Unit = { _, _, _ -> },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<RevealUiState>(
@@ -314,6 +315,14 @@ class RevealViewModel(
                         accelerator = result.qualityReport.activeAccelerator,
                         processingMs = result.qualityReport.totalProcessingMs,
                     )
+                }
+
+                try {
+                    recordDiagnostic(Uri.parse(sourceUriString), isImported, result)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Diagnostics must not prevent normal photography.
                 }
 
                 _uiState.value = RevealUiState.Loaded(
