@@ -99,7 +99,7 @@ android {
 }
 
 val nousPin = groovy.json.JsonSlurper().parse(rootProject.file("gradle/nous-design-system.lock.json")) as Map<*, *>
-val nousVersion = nousPin.getValue("version") as String
+val nousVersion = nousPin["version"] as String
 
 dependencies {
     implementation("com.felipeserver.nous:designsystem:$nousVersion")
