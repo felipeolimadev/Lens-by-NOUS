@@ -180,3 +180,8 @@ Avoid repeating commands or loading previously processed information unless veri
 Use ctx_stats when requested to report Context Mode savings.
 
 The primary objective is to minimize the total tokens required to complete a task successfully, not merely the size of individual tool responses.
+
+
+## Fluxo Git do Lens
+- Por orientação explícita do proprietário, realizar as alterações do Lens diretamente na branch `main`, sem criar branches de trabalho por padrão. Preservar alterações existentes; nunca usar force-push ou publicar releases sem autorização. O fluxo oficial de build em `android-vm` permanece obrigatório.
+- Para diagnóstico em aparelho real, consultar `docs/device-diagnostics-lab.md` e solicitar o relatório JSON do Laboratório de diagnóstico antes de calibrar os próximos estágios de fotografia computacional.
