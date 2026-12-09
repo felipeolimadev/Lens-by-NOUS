@@ -27,7 +27,8 @@ android {
 
     defaultConfig {
         applicationId = "com.nous.camera"
-        minSdk = 26
+        // Shared NOUS AAR declares API 31 as its minimum.
+        minSdk = 31
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
@@ -97,7 +98,11 @@ android {
     }
 }
 
+val nousPin = groovy.json.JsonSlurper().parse(rootProject.file("gradle/nous-design-system.lock.json")) as Map<*, *>
+val nousVersion = nousPin.getValue("version") as String
+
 dependencies {
+    implementation("com.felipeserver.nous:designsystem:$nousVersion")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
