@@ -29,6 +29,8 @@ class SettingsViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val deviceModel: String,
     private val modelDownloadRepository: ModelDownloadRepository? = null,
+    private val collectDeviceDiagnostics: (suspend (List<NeuralModelItemState>, HardwareTelemetry, Boolean) -> String)? = null,
+    private val clearDiagnosticHistory: () -> Unit = {},
 ) : ViewModel() {
 
     val modelsState: StateFlow<List<NeuralModelItemState>> =
@@ -82,6 +84,35 @@ class SettingsViewModel(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = SettingsUiState.Ready(defaultPreferences),
         )
+
+    data class DiagnosticState(val running: Boolean = false, val report: String? = null, val message: String? = null)
+    private val _diagnostics = MutableStateFlow(DiagnosticState())
+    val diagnostics = _diagnostics.asStateFlow()
+    private var diagnosticJob: kotlinx.coroutines.Job? = null
+
+    fun runDiagnostics(benchmark: Boolean) {
+        if (_diagnostics.value.running) return
+        val collect = collectDeviceDiagnostics ?: return
+        _diagnostics.value = DiagnosticState(running = true)
+        diagnosticJob = viewModelScope.launch {
+            try {
+                val report = collect(modelsState.value, preferences.value.hardwareTelemetry, benchmark)
+                _diagnostics.value = DiagnosticState(report = report)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                _diagnostics.value = DiagnosticState(message = "Diagnóstico cancelado.")
+                throw cancelled
+            } catch (error: Exception) {
+                _diagnostics.value = DiagnosticState(message = "Falha no diagnóstico: " + error.javaClass.simpleName)
+            }
+        }
+    }
+
+    fun cancelDiagnostics() { diagnosticJob?.cancel() }
+    fun clearDiagnostics() {
+        if (_diagnostics.value.running) return
+        clearDiagnosticHistory()
+        _diagnostics.value = DiagnosticState(message = "Histórico de diagnósticos apagado.")
+    }
 
     fun onThemeModeChange(mode: ThemeMode) {
         viewModelScope.launch {
