@@ -141,7 +141,9 @@ class RevealViewModel(
                     createdAtEpochMs = System.currentTimeMillis(),
                     sceneProfile = plan.sceneProfile,
                     summaryLabel = plan.summaryLabel,
-                    appliedOperations = plan.operations.map { it.type.displayTitle },
+                    appliedOperations = plan.operations.filter { op ->
+                        alpha > 0f && qualityReport.operationOutcomes[op.type]?.let { it == "executed" || it.startsWith("fallback:") } == true
+                    }.map { it.type.displayTitle },
                     skippedOperations = plan.skipped.map { it.type.displayTitle },
                     appliedIntensityPercent = loadedState.intensityPercent,
                     hasPortrait = diagnosis.hasPortrait,

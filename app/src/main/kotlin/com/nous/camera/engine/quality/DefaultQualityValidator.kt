@@ -364,7 +364,7 @@ class DefaultQualityValidator(
         val origSharpness = computeSharpnessScore(proxyPair.origArgb, proxyPair.width, proxyPair.height)
         val candSharpness = computeSharpnessScore(proxyPair.candArgb, proxyPair.width, proxyPair.height)
         val sharpnessDelta = candSharpness - origSharpness
-        val sharpnessOk = sharpnessDelta >= SHARPNESS_BOOST_MIN && sharpnessDelta <= SHARPNESS_HALO_MAX
+        val sharpnessOk = sharpnessDelta >= -SHARPNESS_HALO_MAX && sharpnessDelta <= SHARPNESS_HALO_MAX
 
         // --- 5. Composite structural similarity (LF-SSIM replaces raw SSIM) ---
         val structuralSimilarity = lfSsim.coerceIn(0f, 1f)
@@ -380,14 +380,14 @@ class DefaultQualityValidator(
             finalAlpha = (finalAlpha * faceIdentityDelta).coerceIn(0.45f, 1f)
         }
 
-        if (structuralSimilarity < LF_SSIM_THRESHOLD) {
+        if (finalAlpha < 1f) {
             notes += "Trava LF-SSIM (${(structuralSimilarity * 100).toInt()}%): intensidade recomendada reduzida para ${(finalAlpha * 100).toInt()}%."
         }
         if (!faceIdentityOk && hasFaces) {
             notes += "Identidade facial nao preservada, reducao de intensidade facial aplicada."
         }
         if (!sharpnessOk) {
-            notes += "Nitidez perceptual fora do intervalo seguro, intensidade reduzida."
+            notes += "Variacao de nitidez fora do intervalo seguro; resultado deve ser rejeitado."
         }
         if (notes.isEmpty()) {
             notes += "Fidelidade estrutural e altas-luzes validadas sem desvios."
@@ -395,7 +395,7 @@ class DefaultQualityValidator(
 
         val validationElapsed = SystemClock.elapsedRealtime() - startMs
         val report = QualityReport(
-            passed = structuralSimilarity >= LF_SSIM_THRESHOLD && clipDelta <= 0.06f && faceIdentityOk,
+            passed = structuralSimilarity >= LF_SSIM_THRESHOLD && clipDelta <= PureQualityChecks.HIGHLIGHT_CLIP_DELTA_LIMIT && faceIdentityOk && sharpnessOk,
             structuralSimilarity = structuralSimilarity,
             highlightClipDelta = clipDelta,
             skinHueLocked = hasFaces,

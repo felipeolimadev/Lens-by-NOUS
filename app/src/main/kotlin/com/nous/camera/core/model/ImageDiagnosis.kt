@@ -98,6 +98,8 @@ data class LiveSceneHint(
 /**
  * Diagnóstico completo de exposição, contraste, nitidez, ruído, cor e rostos.
  */
+enum class FaceDetectionStatus { NOT_RUN, UNAVAILABLE, FAILED, NO_FACES, DETECTED, NO_VALID_REGIONS }
+
 data class ImageDiagnosis(
     val width: Int,
     val height: Int,
@@ -147,6 +149,7 @@ data class ImageDiagnosis(
     val sensorGainIso: Int = 0,
     /** Whether this diagnosis was produced from an active RAW burst pipeline. */
     val hasRawBurst: Boolean = false,
+    val faceDetectionStatus: FaceDetectionStatus = FaceDetectionStatus.NOT_RUN,
 ) {
     val hasPortrait: Boolean get() = faces.isNotEmpty()
     val minFaceLuminance: Float? get() = faces.minOfOrNull { it.faceLuminance }

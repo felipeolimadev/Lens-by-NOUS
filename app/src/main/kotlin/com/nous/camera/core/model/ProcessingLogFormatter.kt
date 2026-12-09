@@ -19,6 +19,7 @@ object ProcessingLogFormatter {
         appendLine("image=${diagnosis.width}x${diagnosis.height}")
         appendLine("scene=${diagnosis.sceneProfile}")
         appendLine("portrait=${diagnosis.hasPortrait}; faces=${diagnosis.faces.size}; night=${diagnosis.isNightScene}")
+        appendLine("face_detector.status=${diagnosis.faceDetectionStatus.name.lowercase(Locale.ROOT)}")
         appendLine("analysis_ms=${diagnosis.analysisDurationMs}")
         appendLine("analysis.mean_luminance=${diagnosis.meanLuminance.fmt()}")
         appendLine("analysis.shadow_clip=${diagnosis.shadowClipRatio.fmt()}")
@@ -27,7 +28,7 @@ object ProcessingLogFormatter {
         appendLine("analysis.noise=${diagnosis.noiseEstimate.fmt()}")
         appendLine("model.adaptive_photo_net.status=${diagnosis.adaptivePhotoNetStatus}")
         appendLine("model.adaptive_photo_net.duration_ms=${diagnosis.adaptivePhotoNetDurationMs}")
-        diagnosis.adaptivePhotoNetFailure?.let { appendLine("model.adaptive_photo_net.failure=$it") }
+        diagnosis.adaptivePhotoNetFailure?.let { appendLine("model.adaptive_photo_net.failure=recorded") }
         diagnosis.adaptivePhotoRecipe?.let { recipe ->
             appendLine("model.adaptive_photo_net.style_id=${recipe.styleId}")
             appendLine("model.adaptive_photo_net.parameters=${recipe.parameters.joinToString(",") { it.fmt() }}")
@@ -35,6 +36,7 @@ object ProcessingLogFormatter {
         }
         appendLine("decision.scene=${plan.sceneProfile}; balanced=${plan.isAlreadyBalanced}; summary=${plan.summaryLabel}")
         plan.operations.forEach {
+            appendLine("operation.${it.type.name}.outcome=${quality.operationOutcomes[it.type] ?: "not_reported"}")
             appendLine("operation.planned=${it.type.name}; strength=${it.strength.fmt()}; reason=${it.rationale}")
             val modelLabel = MODEL_LABELS[it.type]
             if (modelLabel != null) {
@@ -53,6 +55,7 @@ object ProcessingLogFormatter {
         appendLine("router.accelerator=$routerAccelerator")
         appendLine("router.duration_ms=$routerDurationMs")
         appendLine("router.models_executed=${executedModels.joinToString(",").ifBlank { "none" }}")
+        quality.outputMeanRgbDelta?.let { appendLine("output.mean_abs_rgb_delta=${it.fmt()}") }
         appendLine("quality.passed=${quality.passed}")
         appendLine("quality.ssim=${quality.structuralSimilarity.fmt()}")
         appendLine("quality.highlight_clip_delta=${quality.highlightClipDelta.fmt()}")
@@ -67,7 +70,7 @@ object ProcessingLogFormatter {
     private fun Float.fmt(): String = String.format(Locale.US, "%.5f", this)
 
     private val MODEL_LABELS = mapOf(
-        OperationType.EXPOSURE_AND_CCM_RECOVERY to "IAT Exposure",
+        OperationType.EXPOSURE_AND_CCM_RECOVERY to "Zero-DCE",
         OperationType.ADAPTIVE_PHOTO_RETOUCH to "AdaptivePhotoNet",
         OperationType.MASKED_3D_LUT_GRADING to "Adaptive 3D LUT",
         OperationType.GENERATIVE_TEXTURE_SYNTHESIS to "Texture Synthesis",

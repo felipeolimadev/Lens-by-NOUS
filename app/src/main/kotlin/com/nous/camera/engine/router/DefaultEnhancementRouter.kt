@@ -1,26 +1,17 @@
 package com.nous.camera.engine.router
 
 import android.graphics.Bitmap
-import android.graphics.Color
 import com.nous.camera.core.model.AdaptivePhotoRecipe
-import com.nous.camera.core.model.DepthMap
 import com.nous.camera.core.model.EnhancementPlan
-import com.nous.camera.core.model.FaceRegion
 import com.nous.camera.core.model.ImageDiagnosis
-import com.nous.camera.core.model.NormalizedRect
 import com.nous.camera.core.model.OperationType
-import com.nous.camera.core.model.PlannedOperation
-import com.nous.camera.core.model.SubjectMask
 import com.nous.camera.core.model.pipeline.EnhancementRouter
 import com.nous.camera.core.model.pipeline.RouterOutput
-import com.nous.camera.engine.analyzer.PurePixelMetrics
-import com.nous.camera.engine.decision.DecisionEngine
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import android.os.SystemClock
 import kotlin.math.max
-import kotlin.math.sqrt
 import kotlin.math.roundToInt
 
+// Legacy dependencies remain injectable while experimental runners are isolated from Auto.
 class DefaultEnhancementRouter(
     private val zeroDceRunner: LiteRtZeroDceRunner,
     private val vdsrRunner: LiteRtVdsrDetailRunner,
@@ -33,626 +24,132 @@ class DefaultEnhancementRouter(
     private val onnxNightEnhancerRunner: OnnxNightEnhancerRunner,
 ) : EnhancementRouter {
 
-    private val depthBokehProcessor: DepthBokehProcessor by lazy { DepthBokehProcessor() }
+    private val native = NativeResolutionProcessor()
+    private val recipeRenderer = AdaptivePhotoRetouchProcessor()
 
-    override suspend fun process(
-        nativeBitmap: Bitmap,
-        diagnosis: ImageDiagnosis,
-        plan: EnhancementPlan,
-    ): RouterOutput {
-        val startMs = System.currentTimeMillis()
+    override suspend fun process(nativeBitmap: Bitmap, diagnosis: ImageDiagnosis, plan: EnhancementPlan): RouterOutput {
+        val start = SystemClock.elapsedRealtime()
         val width = nativeBitmap.width
         val height = nativeBitmap.height
+        val outcomes = plan.skipped.associate { it.type to "skipped" }.toMutableMap()
+        val models = mutableListOf<String>()
+        val executors = mutableListOf<String>()
+        var current = nativeBitmap
+        var pixels: IntArray? = null
 
-        var currentBitmap = nativeBitmap.copy(Bitmap.Config.ARGB_8888, false)
-
-        val branchA = runBranchA(currentBitmap, diagnosis, plan, width, height)
-        currentBitmap = branchA.bitmap
-
-        val branchB = runBranchB(currentBitmap, diagnosis, plan, width, height)
-        currentBitmap = branchB.bitmap ?: currentBitmap
-
-        val finalBitmap = runFrequencySeparation(
-            tonal = currentBitmap,
-            synth = branchB.bitmap ?: currentBitmap,
-            diagnosis = diagnosis,
-            plan = plan,
-            width = width,
-            height = height,
-        )
-
-        val bokehResult = applyOpticalDepthBokeh(finalBitmap, diagnosis, plan, width, height)
-
-        val guardedBitmap = applyHighlightAndSkinGuard(bokehResult, diagnosis, plan, width, height)
-
-        val durationMs = System.currentTimeMillis() - startMs
-        val accelerator = determineActiveAccelerator(branchA, branchB, plan)
-
-        return RouterOutput(
-            enhancedBitmap = guardedBitmap,
-            activeAccelerator = accelerator,
-            durationMs = durationMs,
-            executedModels = (branchA.acceleratorParts + branchB.acceleratorParts).distinct(),
-        )
-    }
-
-    private suspend fun runBranchA(
-        bitmap: Bitmap,
-        diagnosis: ImageDiagnosis,
-        plan: EnhancementPlan,
-        width: Int,
-        height: Int,
-    ): BranchAResult {
-        val parts = mutableListOf<String>()
-        var result = bitmap
-
-        val exposureOp = if (diagnosis.isNightScene) {
-            null
-        } else {
-            plan.operations.firstOrNull { it.type == OperationType.EXPOSURE_AND_CCM_RECOVERY }
+        fun buffer(): IntArray = pixels ?: IntArray(width * height).also {
+            current.getPixels(it, 0, width, 0, 0, width, height)
+            pixels = it
         }
-        if (exposureOp != null) {
-            val proxy = buildProxy(result, 512)
-            val exposureResult = onnxIatExposureRunner.estimateExposureAndCCM(
-                bitmap = proxy.toBitmap(width = proxy.width, height = proxy.height),
-                strength = exposureOp.strength,
-            )
-            if (exposureResult != null) {
-                val (correctionMap, colorMatrix) = exposureResult
-                result = applyExposureCorrection(result, correctionMap, colorMatrix, width, height)
-                parts += "ONNX IAT Exposure"
-            }
+        fun replace(next: Bitmap) {
+            if (current !== nativeBitmap && current !== next && !current.isRecycled) current.recycle()
+            current = next
+            pixels = null
         }
-
-        val adaptiveOp = plan.operations.firstOrNull { it.type == OperationType.ADAPTIVE_PHOTO_RETOUCH }
-        val nightRestoreOp = plan.operations.firstOrNull { it.type == OperationType.NIGHT_RESTORATION }
-        val recipe = diagnosis.adaptivePhotoRecipe
-        val nightStrength = nightRestoreOp?.let {
-            NightRestorationPolicy.resolveStrength(
-                requestedStrength = it.strength,
-                confidence = diagnosis.nightConfidence,
-                residualNoiseLevel = diagnosis.residualNoiseLevel,
-                isNightScene = diagnosis.isNightScene,
-                isIntentionalLowKeyNight = diagnosis.isIntentionalLowKeyNight,
-            )
+        fun flush() {
+            val pending = pixels ?: return
+            replace(Bitmap.createBitmap(pending, width, height, Bitmap.Config.ARGB_8888))
         }
-        if (nightStrength != null) {
-            val hviResult = onnxNightEnhancerRunner.enhance(
-                bitmap = result,
-                strength = nightStrength,
-                protection = NightEnhancementProtection(
-                    isIntentionalLowKeyNight = diagnosis.isIntentionalLowKeyNight,
-                    noiseEstimate = diagnosis.residualNoiseLevel,
-                    skyMask = diagnosis.skyMask,
-                    skinMask = diagnosis.skinMask,
-                ),
-            )
-            if (hviResult != null) {
-                if (hviResult !== result && !result.isRecycled) result.recycle()
-                result = hviResult
-                parts += "ONNX HVI-CIDNet Generalization"
-            } else if (recipe != null) {
-                // Reuse the already validated AdaptivePhotoNet recipe when HVI is unavailable.
-                // This is a conservative exposure-only fallback, not a dedicated night denoiser.
-                result = applyAdaptivePhotoRetouch(result, recipe, nightStrength, width, height)
-                parts += "AdaptivePhotoNet conservative night exposure"
-            }
-        } else if (adaptiveOp != null && recipe != null && !diagnosis.isNightScene) {
-            result = applyAdaptivePhotoRetouch(result, recipe, adaptiveOp.strength, width, height)
-            parts += "AdaptivePhotoNet"
+        suspend fun tone(strength: Float, over: Boolean): String {
+            flush()
+            val scale = minOf(1f, 512f / max(width, height))
+            val pw = (width * scale).roundToInt().coerceAtLeast(1)
+            val ph = (height * scale).roundToInt().coerceAtLeast(1)
+            val proxy = Bitmap.createScaledBitmap(current, pw, ph, true)
+            val argb = IntArray(pw * ph)
+            try { proxy.getPixels(argb, 0, pw, 0, 0, pw, ph) }
+            finally { if (proxy !== current) proxy.recycle() }
+            val maps = zeroDceRunner.estimateCurveMaps(argb, pw, ph, strength, over)
+            native.applyZeroDceCurveMaps(buffer(), width, height, maps)
+            executors += maps.activeAccelerator
+            val neural = maps.activeAccelerator.contains("LiteRT", ignoreCase = true)
+            if (neural) models += "Zero-DCE"
+            return if (neural) "executed" else "fallback:analytical_curve"
         }
-
-        val lutOp = if (diagnosis.isNightScene) {
-            null
-        } else {
-            plan.operations.firstOrNull { it.type == OperationType.MASKED_3D_LUT_GRADING }
-        }
-        if (lutOp != null) {
-            val proxy = buildProxy(result, 512)
-            val lutWeights = onnxAdaptive3dLutRunner.estimateLutWeights(
-                bitmap = proxy.toBitmap(width = proxy.width, height = proxy.height),
-                strength = lutOp.strength,
-            )
-            if (lutWeights != null) {
-                result = applyMasked3dLutGrading(
-                    result,
-                    lutWeights,
-                    diagnosis,
-                    lutOp.strength,
-                    width,
-                    height,
-                )
-                parts += "ONNX Adaptive 3D LUT"
-            }
-        }
-
-        return BranchAResult(result, parts)
-    }
-
-    private suspend fun runBranchB(
-        bitmap: Bitmap,
-        diagnosis: ImageDiagnosis,
-        plan: EnhancementPlan,
-        width: Int,
-        height: Int,
-    ): BranchBResult {
-        val parts = mutableListOf<String>()
-        var result: Bitmap? = bitmap
-
-        val textureOp = plan.operations.firstOrNull { it.type == OperationType.GENERATIVE_TEXTURE_SYNTHESIS }
-        if (textureOp != null && result != null) {
-            val synthesized = onnxTextureSynthesisRunner.synthesizeTexture(
-                bitmap = result,
-                strength = textureOp.strength,
-            )
-            if (synthesized != null) {
-                result = synthesized
-                parts += "ONNX Texture Synthesis"
-            }
-        }
-
-        val faceOp = plan.operations.firstOrNull { it.type == OperationType.FACE_DETAIL_RESTORATION }
-        if (faceOp != null && diagnosis.faces.isNotEmpty() && result != null) {
-            val restored = restoreFaces(result, diagnosis, faceOp.strength, width, height)
-            if (restored != null) {
-                result = restored
-                parts += "ONNX CodeFormer Face"
-            }
-        }
-
-        return BranchBResult(result, parts)
-    }
-
-    private suspend fun runFrequencySeparation(
-        tonal: Bitmap,
-        synth: Bitmap,
-        diagnosis: ImageDiagnosis,
-        plan: EnhancementPlan,
-        width: Int,
-        height: Int,
-    ): Bitmap {
-        val fusionOp = plan.operations.firstOrNull { it.type == OperationType.FREQUENCY_SEPARATION_FUSION }
-        if (fusionOp == null) {
-            return tonal
-        }
-
-        val gainMap = buildFrequencyGainMap(diagnosis, width, height)
-        return FrequencySeparationBlender.fuse(
-            tonal = tonal,
-            synth = synth,
-            gainMap = gainMap,
-            width = width,
-            height = height,
-        )
-    }
-
-    private suspend fun restoreFaces(
-        bitmap: Bitmap,
-        diagnosis: ImageDiagnosis,
-        strength: Float,
-        width: Int,
-        height: Int,
-    ): Bitmap? {
-        var result = bitmap
-
-        for (face in diagnosis.faces) {
-            val crop = extractFaceCrop(result, face, width, height)
-            if (crop == null) continue
-
-            val restored = onnxCodeFormerRunner.restoreFace(
-                faceCrop = crop,
-                strength = strength,
-            )
-            if (restored != null) {
-                result = blendRestoredFace(result, restored, face, width, height)
-                if (restored !== crop && !restored.isRecycled) restored.recycle()
-            }
-            if (crop !== result && !crop.isRecycled) crop.recycle()
-        }
-
-        return result
-    }
-
-    private fun extractFaceCrop(
-        bitmap: Bitmap,
-        face: FaceRegion,
-        imageWidth: Int,
-        imageHeight: Int,
-    ): Bitmap? {
-        val bounds = face.boundsNormalized
-        val margin = 0.25f
-        val left = (bounds.left * imageWidth).toInt()
-        val top = (bounds.top * imageHeight).toInt()
-        val right = (bounds.right * imageWidth).toInt()
-        val bottom = (bounds.bottom * imageHeight).toInt()
-
-        val faceW = right - left
-        val faceH = bottom - top
-        val marginX = (faceW * margin).toInt()
-        val marginY = (faceH * margin).toInt()
-
-        val cropLeft = (left - marginX).coerceIn(0, imageWidth)
-        val cropTop = (top - marginY).coerceIn(0, imageHeight)
-        val cropRight = (right + marginX).coerceIn(0, imageWidth)
-        val cropBottom = (bottom + marginY).coerceIn(0, imageHeight)
-
-        val cropW = cropRight - cropLeft
-        val cropH = cropBottom - cropTop
-        if (cropW <= 0 || cropH <= 0) return null
-
-        return Bitmap.createBitmap(bitmap, cropLeft, cropTop, cropW, cropH)
-    }
-
-    private fun blendRestoredFace(
-        original: Bitmap,
-        restored: Bitmap,
-        face: FaceRegion,
-        imageWidth: Int,
-        imageHeight: Int,
-    ): Bitmap {
-        val result = original.copy(Bitmap.Config.ARGB_8888, false)
-        val bounds = face.boundsNormalized
-
-        val left = (bounds.left * imageWidth).toInt()
-        val top = (bounds.top * imageHeight).toInt()
-        val right = (bounds.right * imageWidth).toInt()
-        val bottom = (bounds.bottom * imageHeight).toInt()
-        val faceW = right - left
-        val faceH = bottom - top
-        if (faceW <= 0 || faceH <= 0) return result
-
-        val restoredScaled = Bitmap.createScaledBitmap(restored, faceW, faceH, true)
-
-        val pixels = IntArray(faceW * faceH)
-        restoredScaled.getPixels(pixels, 0, faceW, 0, 0, faceW, faceH)
-
-        val cx = bounds.centerX * imageWidth
-        val cy = bounds.centerY * imageHeight
-        val rx = faceW * 0.5f
-        val ry = faceH * 0.5f
-
-        val outPixels = IntArray(faceW * faceH)
-        result.getPixels(outPixels, 0, faceW, left, top, faceW, faceH)
-
-        for (i in outPixels.indices) {
-            val px = i % faceW
-            val py = i / faceW
-            val dx = (px - rx) / rx.coerceAtLeast(0.001f)
-            val dy = (py - ry) / ry.coerceAtLeast(0.001f)
-            val dist = sqrt(dx * dx + dy * dy).coerceIn(0f, 1f)
-
-            if (dist < 1.0f) {
-                val ellipseMask = (1f - dist).coerceIn(0f, 1f)
-                val src = pixels[i]
-                val dst = outPixels[i]
-
-                val sa = (src ushr 24) and 0xFF
-                val sr = ((src ushr 16) and 0xFF) / 255f
-                val sg = ((src ushr 8) and 0xFF) / 255f
-                val sb = (src and 0xFF) / 255f
-
-                val da = (dst ushr 24) and 0xFF
-                val dr = ((dst ushr 16) and 0xFF) / 255f
-                val dg = ((dst ushr 8) and 0xFF) / 255f
-                val db = (dst and 0xFF) / 255f
-
-                val t = ellipseMask
-                val nr = (dr * (1f - t) + sr * t).coerceIn(0f, 1f)
-                val ng = (dg * (1f - t) + sg * t).coerceIn(0f, 1f)
-                val nb = (db * (1f - t) + sb * t).coerceIn(0f, 1f)
-                val na = (da * (1f - t) + sa * t).roundToInt().coerceIn(0, 255)
-
-                outPixels[i] = Color.argb(na, (nr * 255f).roundToInt(), (ng * 255f).roundToInt(), (nb * 255f).roundToInt())
-            }
-        }
-
-        result.setPixels(outPixels, 0, faceW, left, top, faceW, faceH)
-        if (restoredScaled !== restored && !restoredScaled.isRecycled) restoredScaled.recycle()
-        return result
-    }
-
-    private fun applyExposureCorrection(
-        bitmap: Bitmap,
-        correctionMap: FloatArray,
-        colorMatrix: FloatArray,
-        width: Int,
-        height: Int,
-    ): Bitmap {
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-
-        for (i in pixels.indices) {
-            val px = pixels[i]
-            val a = (px ushr 24) and 0xFF
-            val r = ((px ushr 16) and 0xFF) / 255f
-            val g = ((px ushr 8) and 0xFF) / 255f
-            val b = (px and 0xFF) / 255f
-
-            val idx = i % correctionMap.size
-            val exposureGain = correctionMap[idx].coerceIn(0.5f, 2.0f)
-
-            var nr = r * exposureGain
-            var ng = g * exposureGain
-            var nb = b * exposureGain
-
-            nr = nr.coerceIn(0f, 1f)
-            ng = ng.coerceIn(0f, 1f)
-            nb = nb.coerceIn(0f, 1f)
-
-            pixels[i] = Color.argb(a, (nr * 255f).roundToInt(), (ng * 255f).roundToInt(), (nb * 255f).roundToInt())
-        }
-
-        val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        result.setPixels(pixels, 0, width, 0, 0, width, height)
-        return result
-    }
-
-    private fun applyAdaptivePhotoRetouch(
-        bitmap: Bitmap,
-        recipe: AdaptivePhotoRecipe,
-        strength: Float,
-        width: Int,
-        height: Int,
-    ): Bitmap {
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-
-        val params = recipe.parameters
-        val exposureAdj = params.getOrNull(0) ?: 0f
-
-        for (i in pixels.indices) {
-            val px = pixels[i]
-            val a = (px ushr 24) and 0xFF
-            val r = ((px ushr 16) and 0xFF) / 255f
-            val g = ((px ushr 8) and 0xFF) / 255f
-            val b = (px and 0xFF) / 255f
-
-            val gain = 1f + (exposureAdj * strength).coerceIn(-0.5f, 0.5f)
-            var nr = (r * gain).coerceIn(0f, 1f)
-            var ng = (g * gain).coerceIn(0f, 1f)
-            var nb = (b * gain).coerceIn(0f, 1f)
-
-            pixels[i] = Color.argb(a, (nr * 255f).roundToInt(), (ng * 255f).roundToInt(), (nb * 255f).roundToInt())
-        }
-
-        val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        result.setPixels(pixels, 0, width, 0, 0, width, height)
-        return result
-    }
-
-    private fun applyMasked3dLutGrading(
-        bitmap: Bitmap,
-        lutWeights: FloatArray,
-        diagnosis: ImageDiagnosis,
-        strength: Float,
-        width: Int,
-        height: Int,
-    ): Bitmap {
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-
-        val skinMask = diagnosis.skinMask
-        val skyMask = diagnosis.skyMask
-        val backgroundMask = diagnosis.backgroundMask
-
-        for (i in pixels.indices) {
-            val px = pixels[i]
-            val a = (px ushr 24) and 0xFF
-            val r = ((px ushr 16) and 0xFF) / 255f
-            val g = ((px ushr 8) and 0xFF) / 255f
-            val b = (px and 0xFF) / 255f
-
-            val skinW = if (skinMask.isNotEmpty() && i < skinMask.size) skinMask[i] else 0f
-            val skyW = if (skyMask.isNotEmpty() && i < skyMask.size) skyMask[i] else 0f
-            val bgW = if (backgroundMask.isNotEmpty() && i < backgroundMask.size) backgroundMask[i] else 0f
-
-            val lutIdx = (i % lutWeights.size).coerceIn(0, lutWeights.size - 1)
-            val lutWeight = lutWeights[lutIdx]
-
-            var intensity = lutWeight * strength
-            if (skinW > 0.5f) {
-                intensity *= 0.5f
-            } else if (skyW > 0.5f || bgW > 0.5f) {
-                intensity *= 1.0f
-            }
-
-            intensity = intensity.coerceIn(0f, 1f)
-
-            val nr = (r * (1f - intensity) + r * intensity).coerceIn(0f, 1f)
-            val ng = (g * (1f - intensity) + g * intensity).coerceIn(0f, 1f)
-            val nb = (b * (1f - intensity) + b * intensity).coerceIn(0f, 1f)
-
-            pixels[i] = Color.argb(a, (nr * 255f).roundToInt(), (ng * 255f).roundToInt(), (nb * 255f).roundToInt())
-        }
-
-        val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        result.setPixels(pixels, 0, width, 0, 0, width, height)
-        return result
-    }
-
-    private fun buildFrequencyGainMap(
-        diagnosis: ImageDiagnosis,
-        width: Int,
-        height: Int,
-    ): FloatArray {
-        val total = width * height
-        val gainMap = FloatArray(total) { 0.5f }
-
-        val skinMask = diagnosis.skinMask
-        val skyMask = diagnosis.skyMask
-        val backgroundMask = diagnosis.backgroundMask
-
-        for (i in gainMap.indices) {
-            var gain = 0.5f
-            if (skinMask.isNotEmpty() && i < skinMask.size && skinMask[i] > 0.5f) {
-                gain = 0.42f
-            } else if (skyMask.isNotEmpty() && i < skyMask.size && skyMask[i] > 0.5f) {
-                gain = 0.00f
-            } else if (backgroundMask.isNotEmpty() && i < backgroundMask.size && backgroundMask[i] > 0.5f) {
-                gain = 0.80f
-            }
-            gainMap[i] = gain
-        }
-
-        return gainMap
-    }
-
-    private suspend fun applyOpticalDepthBokeh(
-        bitmap: Bitmap,
-        diagnosis: ImageDiagnosis,
-        plan: EnhancementPlan,
-        width: Int,
-        height: Int,
-    ): Bitmap {
-        val hasBokehOp = plan.operations.any { it.type == OperationType.OPTICAL_DEPTH_BOKEH }
-        if (!hasBokehOp || !diagnosis.hasDepthMap()) {
-            return bitmap
-        }
-
-        val depthMap = DepthMap(
-            width = diagnosis.depthMapWidth.coerceAtLeast(width),
-            height = diagnosis.depthMapHeight.coerceAtLeast(height),
-            normalizedDepth = diagnosis.depthMap,
-            subjectDepthMedian = diagnosis.subjectDepthMedian,
-            backgroundDepthMedian = diagnosis.backgroundDepthMedian,
-            depthSeparationScore = diagnosis.depthSeparationScore,
-        )
-
-        val bokehOp = plan.operations.firstOrNull { it.type == OperationType.OPTICAL_DEPTH_BOKEH }
-        val subjectMask = diagnosis.subjectMaskAlpha
-
-        return runCatching<Bitmap> {
-            depthBokehProcessor.applyBokeh(bitmap, depthMap, subjectMask, bokehOp?.strength ?: 0.6f)
-        }.getOrDefault(bitmap)
-    }
-
-    private suspend fun applyHighlightAndSkinGuard(
-        bitmap: Bitmap,
-        diagnosis: ImageDiagnosis,
-        plan: EnhancementPlan,
-        width: Int,
-        height: Int,
-    ): Bitmap {
-        val hasGuardOp = plan.operations.any { it.type == OperationType.HIGHLIGHT_AND_SKIN_GUARD }
-        if (!hasGuardOp) {
-            return bitmap
-        }
-
-        val guardOp = plan.operations.firstOrNull { it.type == OperationType.HIGHLIGHT_AND_SKIN_GUARD }
-        val strength = guardOp?.strength ?: 0.6f
-        val clampedStrength = strength.coerceIn(0f, 1f)
-
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-
-        val skinMask = diagnosis.skinMask
-
-        for (i in pixels.indices) {
-            val px = pixels[i]
-            val a = (px ushr 24) and 0xFF
-            val r = ((px ushr 16) and 0xFF) / 255f
-            val g = ((px ushr 8) and 0xFF) / 255f
-            val b = (px and 0xFF) / 255f
-
-            val maxChannel = maxOf(r, g, b)
-            if (maxChannel > 0.92f) {
-                val rollOff = 0.92f + (maxChannel - 0.92f) * (1f - clampedStrength * 0.6f)
-                val scale = rollOff / maxChannel
-                val nr = (r * scale).coerceIn(0f, 1f)
-                val ng = (g * scale).coerceIn(0f, 1f)
-                val nb = (b * scale).coerceIn(0f, 1f)
-                pixels[i] = Color.argb(a, (nr * 255f).roundToInt(), (ng * 255f).roundToInt(), (nb * 255f).roundToInt())
-                continue
-            }
-
-            if (skinMask.isNotEmpty() && i < skinMask.size && skinMask[i] > 0.5f) {
-                val lab = PurePixelMetrics.rgbToLab(
-                    (px ushr 16) and 0xFF,
-                    (px ushr 8) and 0xFF,
-                    px and 0xFF,
-                )
-                val clampedA = lab.a.coerceIn(8f, 24f)
-                val clampedB = lab.b.coerceIn(12f, 34f)
-                if (lab.a != clampedA || lab.b != clampedB) {
-                    val corrected = PurePixelMetrics.labToArgb(lab.l, clampedA, clampedB, a)
-                    pixels[i] = corrected
+        try {
+            for (op in plan.operations) {
+                val status = when (op.type) {
+                    OperationType.RAW_HDR_MERGE -> if (diagnosis.hasRawBurst) "executed" else "skipped"
+                    OperationType.NIGHT_RESTORATION -> {
+                        flush()
+                        val result = onnxNightEnhancerRunner.enhance(
+                            current, op.strength, NightEnhancementProtection(
+                                isIntentionalLowKeyNight = diagnosis.isIntentionalLowKeyNight,
+                                noiseEstimate = diagnosis.residualNoiseLevel,
+                                skyMask = diagnosis.skyMask, skinMask = diagnosis.skinMask,
+                            ),
+                        )
+                        if (result != null) {
+                            replace(result)
+                            models += "HVI-CIDNet"
+                            executors += "ONNX HVI-CIDNet"
+                            "executed"
+                        } else if (!diagnosis.isIntentionalLowKeyNight) {
+                            tone(op.strength.coerceAtMost(0.35f), false)
+                            "fallback:night_tonal_curve"
+                        } else "skipped"
+                    }
+                    OperationType.EXPOSURE_AND_CCM_RECOVERY ->
+                        tone(op.strength, diagnosis.meanLuminance > 0.74f)
+                    OperationType.PORTRAIT_RELIGHT_AND_FILL -> {
+                        if (diagnosis.faces.isEmpty() && diagnosis.subjectMask == null) "skipped"
+                        else {
+                            native.applyPortraitSelectiveFill(buffer(), width, height, diagnosis.faces,
+                                op.strength.coerceAtMost(0.55f), diagnosis.subjectMask)
+                            executors += "Kotlin selective fill"
+                            "executed"
+                        }
+                    }
+                    OperationType.ADAPTIVE_PHOTO_RETOUCH -> {
+                        val recipe = diagnosis.adaptivePhotoRecipe
+                        if (recipe != null) {
+                            recipeRenderer.apply(buffer(), width, height, naturalRecipe(recipe), op.strength)
+                            models += "AdaptivePhotoNet"
+                            executors += "Kotlin parametric renderer"
+                            "executed"
+                        } else {
+                            native.applyTonalSCurveAndPresence(buffer(), width, height, op.strength)
+                            executors += "Kotlin tonal contrast"
+                            "fallback:tonal_contrast"
+                        }
+                    }
+                    OperationType.RESIDUAL_DENOISE -> {
+                        PointAndShootChromaDenoise.apply(buffer(), width, height, op.strength)
+                        executors += "Kotlin chroma denoise"
+                        "fallback:chroma_denoise"
+                    }
+                    else -> "skipped:experimental"
                 }
+                outcomes[op.type] = status
             }
-        }
-
-        val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        result.setPixels(pixels, 0, width, 0, 0, width, height)
-        return result
-    }
-
-    private fun determineActiveAccelerator(
-        branchA: BranchAResult,
-        branchB: BranchBResult,
-        plan: EnhancementPlan,
-    ): String {
-        val parts = mutableListOf<String>()
-        parts.addAll(branchA.acceleratorParts)
-        parts.addAll(branchB.acceleratorParts)
-
-        if (plan.operations.any { it.type == OperationType.OPTICAL_DEPTH_BOKEH }) {
-            parts += "OpenCV (Depth Bokeh)"
-        }
-        parts += "FrequencySeparation (Kotlin/OpenCV)"
-
-        return if (parts.isEmpty()) {
-            zeroDceRunner.currentAcceleratorLabel()
-        } else {
-            parts.joinToString(" + ")
+            flush()
+            // Never hand the input bitmap to callers as an owned result.
+            if (current === nativeBitmap) current = nativeBitmap.copy(Bitmap.Config.ARGB_8888, false)
+            return RouterOutput(current, executors.distinct().joinToString(" + ").ifEmpty { "Original" },
+                SystemClock.elapsedRealtime() - start, models.distinct(), outcomes.toMap())
+        } catch (error: Throwable) {
+            if (current !== nativeBitmap && !current.isRecycled) current.recycle()
+            throw error
         }
     }
 
-    private fun buildProxy(sourceBitmap: Bitmap, maxSidePx: Int): ProxyBuffer {
-        val maxSide = maxOf(sourceBitmap.width, sourceBitmap.height)
-        val shouldScale = maxSide > maxSidePx
-        val proxyBitmap = if (shouldScale) {
-            val scale = maxSidePx.toFloat() / maxSide.toFloat()
-            val tw = (sourceBitmap.width * scale).roundToInt().coerceAtLeast(1)
-            val th = (sourceBitmap.height * scale).roundToInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(sourceBitmap, tw, th, true)
-        } else {
-            sourceBitmap
+    private fun naturalRecipe(recipe: AdaptivePhotoRecipe): AdaptivePhotoRecipe {
+        val p = recipe.parameters.toMutableList()
+        // Avoid aesthetic changes to the scene's white balance, split toning and vignette.
+        p[0] = p[0].coerceIn(-0.35f, 0.35f)
+        p[1] = 0f; p[2] = 0f
+        p[3] = p[3].coerceIn(-0.25f, 0.25f)
+        p[4] = p[4].coerceIn(-0.25f, 0.25f)
+        p[5] = p[5].coerceIn(-0.25f, 0.25f)
+        for (i in 6..10) {
+            val neutral = (i - 6) / 4f
+            p[i] = p[i].coerceIn((neutral - 0.08f).coerceAtLeast(0f), (neutral + 0.08f).coerceAtMost(1f))
+            if (i > 6) p[i] = max(p[i], p[i - 1])
         }
-        return try {
-            val pw = proxyBitmap.width
-            val ph = proxyBitmap.height
-            val px = IntArray(pw * ph)
-            proxyBitmap.getPixels(px, 0, pw, 0, 0, pw, ph)
-            ProxyBuffer(pw, ph, px)
-        } finally {
-            if (shouldScale && proxyBitmap !== sourceBitmap && !proxyBitmap.isRecycled) {
-                proxyBitmap.recycle()
-            }
-        }
-    }
-
-    private data class BranchAResult(
-        val bitmap: Bitmap,
-        val acceleratorParts: List<String>,
-    )
-
-    private data class BranchBResult(
-        val bitmap: Bitmap?,
-        val acceleratorParts: List<String>,
-    )
-
-    private class ProxyBuffer(
-        val width: Int,
-        val height: Int,
-        val argb: IntArray,
-    ) {
-        fun toBitmap(width: Int, height: Int): Bitmap {
-            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bmp.setPixels(argb, 0, width, 0, 0, width, height)
-            return bmp
-        }
-    }
-
-    companion object {
-        private const val CURVE_PROXY_MAX_SIDE_PX = 512
+        p[11] = 0f; p[12] = 0f
+        p[13] = p[13].coerceIn(-0.10f, 0.10f)
+        p[14] = p[14].coerceIn(-0.10f, 0.10f)
+        p[15] = 0f; p[16] = 0f
+        return recipe.copy(parameters = p)
     }
 }

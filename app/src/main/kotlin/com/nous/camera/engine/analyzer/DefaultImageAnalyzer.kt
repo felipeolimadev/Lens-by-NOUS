@@ -74,11 +74,8 @@ class DefaultImageAnalyzer(
             val backgroundMask = buildBackgroundMask(subjectMaskResult, skinMask, skyMask, pw, ph)
 
             // --- Mapa de profundidade monocular (PH-05) ---
-            val depthMapResult = if (depthEstimatorRunner != null) {
-                withContext(Dispatchers.Default) {
-                    depthEstimatorRunner.estimateDepth(proxyBitmap)
-                }
-            } else null
+            // Depth estimation is reserved for an explicit portrait mode.
+            val depthMapResult: com.nous.camera.core.model.DepthMap? = null
             val depthMapWidth = depthMapResult?.width ?: 0
             val depthMapHeight = depthMapResult?.height ?: 0
             val depthMap = depthMapResult?.normalizedDepth ?: floatArrayOf()
@@ -120,12 +117,13 @@ class DefaultImageAnalyzer(
                 isNightScene = nightResult.isNight,
             )
 
-            // --- Receita parametrica para TODAS as cenas (incluindo noturnas) ---
-            // O DecisionEngine modulara a forca depois; nao descartar cenas noturnas aqui.
-            val adaptiveInference = adaptivePhotoNetRunner?.estimateRecipeWithTrace(
+            // Conditional natural retouch inference; skip when another tonal route is better.
+            val needsRecipe = !isIntentionalLowKeyNight && !nightResult.isNight && !isBacklitPortrait &&
+                metrics.meanLuminance in 0.36f..0.74f && metrics.contrastSpan < 0.44f && metrics.midtoneStdDev < 0.17f && metrics.noiseEstimate < 0.020f
+            val adaptiveInference = if (needsRecipe) adaptivePhotoNetRunner?.estimateRecipeWithTrace(
                 bitmap = proxyBitmap,
                 portrait = faces.isNotEmpty(),
-            )
+            ) else null
 
             // --- Metricas de textura facial (Laplaciano local + MAD local) ---
             val (faceSharpness, faceNoise) = computeFaceTextureMetrics(lumaMap, pw, ph, faces)
@@ -147,6 +145,7 @@ class DefaultImageAnalyzer(
                 labMeanB = metrics.labMeanB,
                 saturationMean = metrics.saturationMean,
                 faces = faces,
+                faceDetectionStatus = faceOutput.status,
                 backgroundLuminance = bgLuma,
                 isIntentionalLowKeyNight = isIntentionalLowKeyNight,
                 sceneProfile = sceneProfile,
@@ -154,7 +153,7 @@ class DefaultImageAnalyzer(
                 midtoneStdDev = metrics.midtoneStdDev,
                 subjectMask = subjectMaskResult,
                 adaptivePhotoRecipe = adaptiveInference?.recipe,
-                adaptivePhotoNetStatus = adaptiveInference?.status ?: "not_configured",
+                adaptivePhotoNetStatus = adaptiveInference?.status ?: if (needsRecipe) "not_configured" else "not_needed",
                 adaptivePhotoNetDurationMs = adaptiveInference?.durationMs ?: 0L,
                 adaptivePhotoNetFailure = adaptiveInference?.failure,
                 skinMask = skinMask,

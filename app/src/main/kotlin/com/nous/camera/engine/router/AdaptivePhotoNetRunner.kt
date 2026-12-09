@@ -89,12 +89,14 @@ class AdaptivePhotoNetRunner(
                         }
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 AdaptivePhotoNetInference(
                     null,
                     "failed",
                     SystemClock.elapsedRealtime() - start,
-                    error.javaClass.simpleName + ": " + (error.message ?: "sem detalhe"),
+                    error.javaClass.simpleName,
                 )
             } finally {
                 if (preview !== bitmap && !preview.isRecycled) preview.recycle()

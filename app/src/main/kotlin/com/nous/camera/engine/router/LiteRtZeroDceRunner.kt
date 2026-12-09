@@ -225,7 +225,7 @@ class LiteRtZeroDceRunner(
             width = proxyWidth,
             height = proxyHeight,
             maps = maps,
-            activeAccelerator = activeAcceleratorLabel,
+            activeAccelerator = ACCELERATOR_SCI_CPU,
             inferenceDurationMs = elapsedMs,
         )
     }

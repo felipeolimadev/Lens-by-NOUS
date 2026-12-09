@@ -32,6 +32,7 @@ data class RouterOutput(
     val activeAccelerator: String,
     val durationMs: Long,
     val executedModels: List<String> = emptyList(),
+    val operationOutcomes: Map<com.nous.camera.core.model.OperationType, String> = emptyMap(),
 )
 
 interface EnhancementRouter {

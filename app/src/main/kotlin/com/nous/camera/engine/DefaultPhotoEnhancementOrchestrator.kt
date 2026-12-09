@@ -10,6 +10,7 @@ import com.nous.camera.core.model.pipeline.PhotoEnhancementOrchestrator
 import com.nous.camera.core.model.pipeline.ProcessingStage
 import com.nous.camera.core.model.pipeline.QualityValidator
 import com.nous.camera.engine.decision.DecisionEngine
+import com.nous.camera.engine.decision.PointAndShootPolicy
 import com.nous.camera.engine.raw.RawBurstBitmapProcessor
 import com.nous.camera.engine.raw.RawBurstCaptureController
 import com.nous.camera.engine.raw.RawBurstProcessingContract
@@ -103,7 +104,7 @@ class DefaultPhotoEnhancementOrchestrator(
                     previewOriginal.height.coerceAtLeast(1),
                     true,
                 )
-                ownedRawPreview = rawPreview
+                ownedRawPreview = rawPreview.takeIf { it !== rawResult.bitmap }
                 val rawDiagnosis = imageAnalyzer.analyze(rawPreview).copy(
                     width = nativeOriginal.width,
                     height = nativeOriginal.height,
@@ -123,7 +124,7 @@ class DefaultPhotoEnhancementOrchestrator(
             ownedRawPreview?.recycle()
             ownedRawPreview = null
 
-            val plan = decisionEngine.createPlan(analyzedDiagnosis)
+            val plan = PointAndShootPolicy.refine(analyzedDiagnosis, decisionEngine.createPlan(analyzedDiagnosis))
 
             onStageChanged(ProcessingStage.ENHANCING)
             val currentRouterOutput = enhancementRouter.process(
@@ -139,7 +140,7 @@ class DefaultPhotoEnhancementOrchestrator(
                 rawResult?.acceleratorLabel?.takeIf { analyzedDiagnosis.hasRawBurst },
                 currentRouterOutput.activeAccelerator,
             ).joinToString(" + ")
-            val currentValidation = qualityValidator.validate(
+            val firstValidation = qualityValidator.validate(
                 originalBitmap = nativeOriginal,
                 candidateBitmap = currentRouterOutput.enhancedBitmap,
                 diagnosis = analyzedDiagnosis,
@@ -147,7 +148,52 @@ class DefaultPhotoEnhancementOrchestrator(
                 activeAccelerator = activeAccelerator,
                 totalProcessingMs = elapsedBeforeValidation,
             )
+            // The safe candidate, not the unchecked result, is used by preview and export.
+            val recommendation = firstValidation.report.recommendedAlpha
+            val rejected = !recommendation.isFinite() || recommendation <= 0f
+            val safetyAlpha = if (rejected) 0f else recommendation.coerceIn(0f, if (firstValidation.report.passed) 1f else 0.5f)
+            val reduced = !rejected && safetyAlpha < 0.999f
+            val safeBitmap = when {
+                rejected -> nativeOriginal.copy(Bitmap.Config.ARGB_8888, false)
+                reduced -> blendForExport(nativeOriginal, firstValidation.validatedBitmap, safetyAlpha)
+                else -> firstValidation.validatedBitmap
+            }
+            val secondValidation = if (reduced) qualityValidator.validate(
+                originalBitmap = nativeOriginal,
+                candidateBitmap = safeBitmap,
+                diagnosis = analyzedDiagnosis,
+                plan = plan,
+                activeAccelerator = activeAccelerator,
+                totalProcessingMs = firstValidation.report.totalProcessingMs,
+            ) else null
+            val secondRejected = secondValidation != null && (!secondValidation.report.passed ||
+                !secondValidation.report.recommendedAlpha.isFinite() || secondValidation.report.recommendedAlpha < 0.999f)
+            val reverted = rejected || secondRejected
+            val finalBitmap = when {
+                secondRejected -> nativeOriginal.copy(Bitmap.Config.ARGB_8888, false)
+                secondValidation != null -> secondValidation.validatedBitmap
+                else -> safeBitmap
+            }
+            val outcomeMap = currentRouterOutput.operationOutcomes.mapValues { (_, status) ->
+                if (reverted && (status == "executed" || status.startsWith("fallback:"))) "reverted:quality_gate" else status
+            }
+            val report = (secondValidation?.report ?: firstValidation.report).copy(
+                passed = !reverted,
+                recommendedAlpha = if (reverted) 0f else safetyAlpha,
+                adjustmentNotes = firstValidation.report.adjustmentNotes + when {
+                    reverted -> listOf("Candidato rejeitado pelo QualityGate; original preservado.")
+                    reduced -> listOf("Intensidade de seguranca aplicada aos pixels antes da exportacao.")
+                    else -> emptyList()
+                },
+                operationOutcomes = outcomeMap,
+                outputMeanRgbDelta = sampledRgbDelta(nativeOriginal, finalBitmap),
+            )
+            val currentValidation = com.nous.camera.core.model.pipeline.QualityValidationOutput(finalBitmap, report)
             validation = currentValidation
+            listOf(firstValidation.validatedBitmap, currentRouterOutput.enhancedBitmap, safeBitmap, secondValidation?.validatedBitmap)
+                .filterNotNull().distinct().forEach { bitmap ->
+                    if (bitmap !== finalBitmap && bitmap !== nativeOriginal && bitmap !== ownedRawBitmap && !bitmap.isRecycled) bitmap.recycle()
+                }
 
             val enhancedPreview = if (plan.isAlreadyBalanced || plan.operations.isEmpty()) {
                 previewOriginal.copy(Bitmap.Config.ARGB_8888, false)
@@ -191,6 +237,26 @@ class DefaultPhotoEnhancementOrchestrator(
         }
     }
 
+    // Sample native pixels, not a smoothed preview. A near-zero delta is not evidence of improvement.
+    private fun sampledRgbDelta(original: Bitmap, final: Bitmap): Float {
+        if (original.width != final.width || original.height != final.height) return 0f
+        var sum = 0L
+        var samples = 0
+        val stepX = (original.width / 64).coerceAtLeast(1)
+        val stepY = (original.height / 64).coerceAtLeast(1)
+        for (y in 0 until original.height step stepY) {
+            for (x in 0 until original.width step stepX) {
+                val a = original.getPixel(x, y)
+                val b = final.getPixel(x, y)
+                for (shift in intArrayOf(16, 8, 0)) {
+                    sum += abs(((a ushr shift) and 255) - ((b ushr shift) and 255))
+                    samples++
+                }
+            }
+        }
+        return if (samples == 0) 0f else sum.toFloat() / samples
+    }
+
     override fun blendForExport(
         original: Bitmap,
         enhanced: Bitmap,
@@ -213,33 +279,30 @@ class DefaultPhotoEnhancementOrchestrator(
         }
 
         return try {
-            val total = width * height
-            val origPixels = IntArray(total)
-            val enhPixels = IntArray(total)
-            alignedOrig.getPixels(origPixels, 0, width, 0, 0, width, height)
-            enhanced.getPixels(enhPixels, 0, width, 0, 0, width, height)
-
-            val outPixels = IntArray(total)
-            for (i in 0 until total) {
-                val op = origPixels[i]
-                val ep = enhPixels[i]
-                val a = ep ushr 24
-                val or = (op ushr 16) and 0xFF
-                val og = (op ushr 8) and 0xFF
-                val ob = op and 0xFF
-
-                val er = (ep ushr 16) and 0xFF
-                val eg = (ep ushr 8) and 0xFF
-                val eb = ep and 0xFF
-
-                val r = (or + clampedAlpha * (er - or)).roundToInt().coerceIn(0, 255)
-                val g = (og + clampedAlpha * (eg - og)).roundToInt().coerceIn(0, 255)
-                val b = (ob + clampedAlpha * (eb - ob)).roundToInt().coerceIn(0, 255)
-                outPixels[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
-            }
-
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
-                setPixels(outPixels, 0, width, 0, 0, width, height)
+            val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val origRow = IntArray(width)
+            val enhRow = IntArray(width)
+            try {
+                for (y in 0 until height) {
+                    alignedOrig.getPixels(origRow, 0, width, 0, y, width, 1)
+                    enhanced.getPixels(enhRow, 0, width, 0, y, width, 1)
+                    for (x in 0 until width) {
+                        val op = origRow[x]
+                        val ep = enhRow[x]
+                        fun blendChannel(shift: Int): Int {
+                            val a = (op ushr shift) and 255
+                            val b = (ep ushr shift) and 255
+                            return (a + clampedAlpha * (b - a)).roundToInt().coerceIn(0, 255)
+                        }
+                        enhRow[x] = (ep and -0x1000000) or (blendChannel(16) shl 16) or
+                            (blendChannel(8) shl 8) or blendChannel(0)
+                    }
+                    out.setPixels(enhRow, 0, width, 0, y, width, 1)
+                }
+                out
+            } catch (error: Throwable) {
+                out.recycle()
+                throw error
             }
         } finally {
             if (alignedOrig !== original && !alignedOrig.isRecycled) {
