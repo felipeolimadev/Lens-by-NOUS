@@ -72,6 +72,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenModelSettings: (() -> Unit)? = null,
+    onOpenPhotoTests: (() -> Unit)? = null,
 ) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val modelsState by viewModel.modelsState.collectAsStateWithLifecycle()
@@ -89,6 +90,7 @@ fun SettingsScreen(
         onDownloadModel = viewModel::onDownloadModel,
         onOpenModelDetails = onOpenModelSettings ?: {},
         diagnosticContent = { DeviceDiagnosticsSection(viewModel) },
+        onOpenPhotoTests = onOpenPhotoTests,
     )
 }
 
@@ -107,6 +109,7 @@ internal fun SettingsScreenContent(
     onDownloadModel: (NeuralModelId) -> Unit = {},
     onOpenModelDetails: () -> Unit = {},
     diagnosticContent: (@Composable () -> Unit)? = null,
+    onOpenPhotoTests: (() -> Unit)? = null,
 ) {
     val spacing = MaterialTheme.spacing
     val layoutDirection = LocalLayoutDirection.current
@@ -235,6 +238,21 @@ internal fun SettingsScreenContent(
                         onDownloadModel = onDownloadModel,
                         onOpenModelDetails = onOpenModelDetails,
                     )
+                }
+            }
+
+            if (onOpenPhotoTests != null) {
+                item(key = "photo_test_session") {
+                    SettingsSectionCard(title = "Sessão de testes fotográficos") {
+                        Column(Modifier.fillMaxWidth().padding(spacing.s4),
+                            verticalArrangement = Arrangement.spacedBy(spacing.s3)) {
+                            Text("Capture cada cenário, retome quando quiser e exporte as amostras com diagnóstico completo.",
+                                style = MaterialTheme.typography.bodyMedium)
+                            Button(onClick = onOpenPhotoTests, modifier = Modifier.fillMaxWidth()) {
+                                Text("Abrir sessão de testes")
+                            }
+                        }
+                    }
                 }
             }
 
