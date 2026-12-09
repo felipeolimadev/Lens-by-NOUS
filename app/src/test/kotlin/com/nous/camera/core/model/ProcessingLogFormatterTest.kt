@@ -50,7 +50,7 @@ class ProcessingLogFormatterTest {
     fun recordsModelUnavailableAndFallbackReason() {
         val diagnosis = diagnosis().copy(
             adaptivePhotoNetStatus = "unavailable",
-            adaptivePhotoNetFailure = "Modelo não instalado",
+            adaptivePhotoNetFailure = "Falha em /storage/emulated/0/private.onnx",
         )
         val quality = QualityReport(
             passed = true,
@@ -71,7 +71,9 @@ class ProcessingLogFormatterTest {
         )
 
         assertThat(log).contains("model.adaptive_photo_net.status=unavailable")
-        assertThat(log).contains("model.adaptive_photo_net.failure=Modelo não instalado")
+        assertThat(log).contains("model.adaptive_photo_net.failure=recorded")
+        assertThat(log).doesNotContain("/storage/")
+        assertThat(log).doesNotContain("private.onnx")
         assertThat(log).contains("router.models_executed=none")
         assertThat(log).contains("model.AdaptivePhotoNet.outcome=fallback:unavailable")
     }
