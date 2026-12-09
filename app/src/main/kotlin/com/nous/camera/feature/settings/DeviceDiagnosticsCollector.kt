@@ -2,7 +2,6 @@ package com.nous.camera.feature.settings
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.hardware.Sensor
 import android.hardware.SensorManager
@@ -15,7 +14,6 @@ import android.os.Build
 import android.os.Debug
 import android.os.PowerManager
 import android.os.StatFs
-import android.os.SystemClock
 import com.nous.camera.BuildConfig
 import com.nous.camera.core.model.HardwareTelemetry
 import com.nous.camera.core.model.ModelInstallState
@@ -184,11 +182,11 @@ internal object DeviceDiagnosticsCollector {
                         put("streams", JSONObject().apply {
                             for ((name, format) in formats) {
                                 put(name, JSONArray().apply {
-                                    streams?.getOutputSizes(format)?.sortedByDescending { it.width.toLong() * it.height }?.forEach { size ->
+                                    streams?.takeIf { format in it.outputFormats }?.getOutputSizes(format)?.sortedByDescending { it.width.toLong() * it.height }?.forEach { size ->
                                         put(JSONObject().apply {
                                             put("w", size.width); put("h", size.height)
-                                            put("min_frame_ns", runCatching { streams.getOutputMinFrameDuration(format, size) }.getOrNull())
-                                            put("stall_ns", runCatching { streams.getOutputStallDuration(format, size) }.getOrNull())
+                                            put("min_frame_ns", runCatching { streams?.getOutputMinFrameDuration(format, size) }.getOrNull())
+                                            put("stall_ns", runCatching { streams?.getOutputStallDuration(format, size) }.getOrNull())
                                         })
                                     }
                                 })
@@ -199,7 +197,16 @@ internal object DeviceDiagnosticsCollector {
                         if (Build.VERSION.SDK_INT >= 31) {
                             put("camera2_extensions", attempt {
                                 val ext = manager.getCameraExtensionCharacteristics(id)
-                                JSONObject().put("supported_codes", array(ext.supportedExtensions))
+                                JSONObject().apply {
+                                    put("supported_codes", array(ext.supportedExtensions))
+                                    put("jpeg_sizes_by_extension", JSONObject().apply {
+                                        for (mode in ext.supportedExtensions) {
+                                            put(mode.toString(), array(runCatching {
+                                                ext.getExtensionSupportedSizes(mode, ImageFormat.JPEG).map { it.toString() }
+                                            }.getOrDefault(emptyList())))
+                                        }
+                                    })
+                                }
                             })
                         }
                         if (Build.VERSION.SDK_INT >= 33) {
