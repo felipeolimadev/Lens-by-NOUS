@@ -11,7 +11,7 @@ import android.os.SystemClock
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
-import android.view.Surface
+import android.view.Surface as DisplaySurface
 import android.view.View
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureRequest
@@ -321,7 +321,7 @@ fun CameraScreen(
         }
         boundProvider = cameraProvider
 
-        val targetRotation = previewView.display?.rotation ?: Surface.ROTATION_0
+        val targetRotation = previewView.display?.rotation ?: DisplaySurface.ROTATION_0
         val preview = Preview.Builder()
             .setTargetRotation(targetRotation)
             .build()
