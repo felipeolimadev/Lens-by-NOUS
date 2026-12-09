@@ -13,4 +13,5 @@ data class QualityReport(
     val totalProcessingMs: Long,
     val activeAccelerator: String,
     val operationOutcomes: Map<OperationType, String> = emptyMap(),
+    val outputMeanRgbDelta: Float? = null,
 )
