@@ -19,6 +19,7 @@ internal class DeviceDiagnosticHistory(context: Context) {
         val d = result.diagnosis
         val q = result.qualityReport
         val row = JSONObject().apply {
+            put("pipeline_revision", "auto-poco-p0-memory-v1")
             put("source", if (imported) "import" else "camera")
             put("width", result.nativeOriginal.width); put("height", result.nativeOriginal.height)
             put("scene", d.sceneProfile.name)
