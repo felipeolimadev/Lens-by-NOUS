@@ -267,6 +267,8 @@ class AppContainer(context: Context) {
         )
     }
 
+    private val diagnosticHistory by lazy { com.nous.camera.feature.settings.DeviceDiagnosticHistory(appContext) }
+
     fun revealViewModelFactory(
         sourceUriString: String,
         isImported: Boolean,
@@ -281,6 +283,7 @@ class AppContainer(context: Context) {
             photoRepository = photoRepository,
             preferencesRepository = preferencesRepository,
             diagnosticExporter = processingDiagnosticExporter,
+            recordDiagnostic = { uri, imported, result -> diagnosticHistory.record(uri, imported, result) },
         )
     }
 
@@ -295,6 +298,15 @@ class AppContainer(context: Context) {
             preferencesRepository = preferencesRepository,
             deviceModel = deviceModel,
             modelDownloadRepository = modelDownloadRepository,
+            collectDeviceDiagnostics = { models, telemetry, benchmark ->
+                com.nous.camera.feature.settings.DeviceDiagnosticsCollector.collect(
+                    appContext, models, telemetry,
+                    extensionProbe = { com.nous.camera.feature.settings.DeviceDiagnosticProbes.extensions(appContext) },
+                    benchmark = if (benchmark) ({ com.nous.camera.feature.settings.DeviceDiagnosticProbes.benchmark(this@AppContainer) }) else null,
+                    history = { diagnosticHistory.snapshot() },
+                )
+            },
+            clearDiagnosticHistory = { diagnosticHistory.clear() },
         )
     }
 
