@@ -35,6 +35,7 @@ object ProcessingLogFormatter {
         }
         appendLine("decision.scene=${plan.sceneProfile}; balanced=${plan.isAlreadyBalanced}; summary=${plan.summaryLabel}")
         plan.operations.forEach {
+            appendLine("operation.${it.type.name}.outcome=${quality.operationOutcomes[it.type] ?: "not_reported"}")
             appendLine("operation.planned=${it.type.name}; strength=${it.strength.fmt()}; reason=${it.rationale}")
             val modelLabel = MODEL_LABELS[it.type]
             if (modelLabel != null) {
