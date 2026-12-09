@@ -42,7 +42,7 @@ class RevealViewModel(
     private val photoRepository: PhotoRepository,
     private val preferencesRepository: PreferencesRepository,
     private val diagnosticExporter: ProcessingDiagnosticExporter,
-    private val recordDiagnostic: suspend (Uri, Boolean, com.nous.camera.core.model.EnhancementResult) -> Unit = { _, _, _ -> },
+    private val recordDiagnostic: suspend (Uri, Boolean, com.nous.camera.core.model.EnhancementResult, RawBurstCaptureController.RawCapturePayload?) -> Unit = { _, _, _, _ -> },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<RevealUiState>(
@@ -318,7 +318,7 @@ class RevealViewModel(
                 }
 
                 try {
-                    recordDiagnostic(Uri.parse(sourceUriString), isImported, result)
+                    recordDiagnostic(Uri.parse(sourceUriString), isImported, result, rawCapturePayload)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
