@@ -1,0 +1,73 @@
+{
+  "artifact": {
+    "file": "fc4_cwp_fold1.onnx",
+    "sha256": "7b1a729d47ae2de074fd8568072e4e50791c27601e929943b43e657607564cf0",
+    "size_bytes": 6840721
+  },
+  "format": "ONNX",
+  "generated_at_utc": "2026-12-05T01:22:51.961771+00:00",
+  "input": {
+    "dtype": "float32",
+    "layout": "NCHW",
+    "name": "input",
+    "range": "[0, 1] linear RGB",
+    "shape": [
+      1,
+      3,
+      256,
+      256
+    ]
+  },
+  "model": "FC4 confidence-weighted pooling",
+  "opset": 17,
+  "output": {
+    "dtype": "float32",
+    "layout": "NC",
+    "meaning": "unit-normalized RGB illuminant estimate",
+    "name": "output",
+    "shape": [
+      1,
+      3
+    ]
+  },
+  "preprocessing": {
+    "export_wrapper": "clamp(linear_rgb, 0, 1) ** (1/2.2)",
+    "linear_input": "normalized sensor/RGB values in [0,1]",
+    "official_reference": [
+      "normalize uint16 by 65535",
+      "BGR to RGB",
+      "linear_to_nonlinear: x ** (1/2.2)"
+    ],
+    "sample_encoded": [
+      0.0,
+      0.5325205326080322,
+      0.7297400236129761,
+      1.0
+    ],
+    "sample_linear": [
+      0.0,
+      0.25,
+      0.5,
+      1.0
+    ]
+  },
+  "source": {
+    "code_license": "MIT",
+    "code_license_url": "https://github.com/matteo-rizzo/fc4-pytorch/blob/0189f6c2c3855019b71af0d380e7734b88afe149/LICENSE",
+    "revision_requested": "0189f6c2c3855019b71af0d380e7734b88afe149",
+    "revision_resolved": "0189f6c2c3855019b71af0d380e7734b88afe149",
+    "url": "https://github.com/matteo-rizzo/fc4-pytorch"
+  },
+  "weights": {
+    "archive": "trained_models.zip",
+    "archive_sha256": "a46f608011d1806ee66f7a0815ff58b5346774155bbc00d8bf187cbc67b826aa",
+    "file": "trained_models/fc4_cwp/fold_1/model.pth",
+    "fold": 1,
+    "license_status": "MIT applies to repository code; the archive does not state a separate pretrained-weight license",
+    "mode": "confidence-weighted pooling",
+    "redistribution": "validation-only here; do not bundle until checkpoint and dataset terms are confirmed",
+    "sha256": "22f5760c9935f9a1010c9eecb7de6fc3f25d3dacf1bdd1d999d92eb08cff9d48",
+    "size_bytes": 6839487,
+    "training": "pretrained on the official Gehler/Shi color checker benchmark; no retraining or fine-tuning performed by this exporter"
+  }
+}

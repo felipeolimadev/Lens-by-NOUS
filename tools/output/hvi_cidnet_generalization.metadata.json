@@ -1,0 +1,72 @@
+{
+  "artifact": {
+    "file": "hvi_cidnet_generalization.onnx",
+    "sha256": "448faa61764ef970f50c32ddf7f3ff6e501d471da5108b02346b8511ae9a38df",
+    "size_bytes": 8032991
+  },
+  "format": "ONNX",
+  "generated_at_utc": "2026-12-05T00:55:46.565126+00:00",
+  "hvi": {
+    "alpha_i": 1.0,
+    "alpha_s": 1.0,
+    "gamma": 1.0,
+    "gated": true,
+    "gated2": true
+  },
+  "input": {
+    "dtype": "float32",
+    "dynamic_axes": [
+      "batch",
+      "height",
+      "width"
+    ],
+    "layout": "NCHW",
+    "name": "input",
+    "range": "[0, 1]"
+  },
+  "model": "HVI-CIDNet Generalization",
+  "opset": 17,
+  "output": {
+    "dtype": "float32",
+    "dynamic_axes": [
+      "batch",
+      "height",
+      "width"
+    ],
+    "layout": "NCHW",
+    "name": "output"
+  },
+  "source": {
+    "clone_url": "https://github.com/Fediory/HVI-CIDNet.git",
+    "license": "MIT",
+    "license_url": "https://github.com/Fediory/HVI-CIDNet/blob/1a695d659ddaed807edb80c1bd435055d444b0ac/LICENSE",
+    "revision_requested": "main",
+    "revision_resolved": "1a695d659ddaed807edb80c1bd435055d444b0ac",
+    "url": "https://github.com/Fediory/HVI-CIDNet"
+  },
+  "weights": {
+    "config": {
+      "channels": [
+        36,
+        36,
+        72,
+        144
+      ],
+      "heads": [
+        1,
+        2,
+        4,
+        8
+      ],
+      "norm": false
+    },
+    "file": "model.safetensors",
+    "license": "MIT",
+    "license_url": "https://huggingface.co/Fediory/HVI-CIDNet-Generalization/blob/51481ef2546f870060c43eb6d6525399f5b3d2d3/README.md",
+    "repo": "https://huggingface.co/Fediory/HVI-CIDNet-Generalization",
+    "revision_requested": "main",
+    "revision_resolved": "51481ef2546f870060c43eb6d6525399f5b3d2d3",
+    "sha256": "2291407125e809cc9c0614cc2d010d21d309a66eb3da33e1ee2386a68fa05894",
+    "size_bytes": 7920332
+  }
+}

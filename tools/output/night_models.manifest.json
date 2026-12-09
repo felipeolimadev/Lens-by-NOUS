@@ -1,0 +1,154 @@
+{
+  "generated_at_utc": "2026-12-05T01:22:51.967906+00:00",
+  "models": [
+    {
+      "artifact": {
+        "file": "fc4_cwp_fold1.onnx",
+        "sha256": "7b1a729d47ae2de074fd8568072e4e50791c27601e929943b43e657607564cf0",
+        "size_bytes": 6840721
+      },
+      "format": "ONNX",
+      "generated_at_utc": "2026-12-05T01:22:51.961771+00:00",
+      "input": {
+        "dtype": "float32",
+        "layout": "NCHW",
+        "name": "input",
+        "range": "[0, 1] linear RGB",
+        "shape": [
+          1,
+          3,
+          256,
+          256
+        ]
+      },
+      "model": "FC4 confidence-weighted pooling",
+      "opset": 17,
+      "output": {
+        "dtype": "float32",
+        "layout": "NC",
+        "meaning": "unit-normalized RGB illuminant estimate",
+        "name": "output",
+        "shape": [
+          1,
+          3
+        ]
+      },
+      "preprocessing": {
+        "export_wrapper": "clamp(linear_rgb, 0, 1) ** (1/2.2)",
+        "linear_input": "normalized sensor/RGB values in [0,1]",
+        "official_reference": [
+          "normalize uint16 by 65535",
+          "BGR to RGB",
+          "linear_to_nonlinear: x ** (1/2.2)"
+        ],
+        "sample_encoded": [
+          0.0,
+          0.5325205326080322,
+          0.7297400236129761,
+          1.0
+        ],
+        "sample_linear": [
+          0.0,
+          0.25,
+          0.5,
+          1.0
+        ]
+      },
+      "source": {
+        "code_license": "MIT",
+        "code_license_url": "https://github.com/matteo-rizzo/fc4-pytorch/blob/0189f6c2c3855019b71af0d380e7734b88afe149/LICENSE",
+        "revision_requested": "0189f6c2c3855019b71af0d380e7734b88afe149",
+        "revision_resolved": "0189f6c2c3855019b71af0d380e7734b88afe149",
+        "url": "https://github.com/matteo-rizzo/fc4-pytorch"
+      },
+      "weights": {
+        "archive": "trained_models.zip",
+        "archive_sha256": "a46f608011d1806ee66f7a0815ff58b5346774155bbc00d8bf187cbc67b826aa",
+        "file": "trained_models/fc4_cwp/fold_1/model.pth",
+        "fold": 1,
+        "license_status": "MIT applies to repository code; the archive does not state a separate pretrained-weight license",
+        "mode": "confidence-weighted pooling",
+        "redistribution": "validation-only here; do not bundle until checkpoint and dataset terms are confirmed",
+        "sha256": "22f5760c9935f9a1010c9eecb7de6fc3f25d3dacf1bdd1d999d92eb08cff9d48",
+        "size_bytes": 6839487,
+        "training": "pretrained on the official Gehler/Shi color checker benchmark; no retraining or fine-tuning performed by this exporter"
+      }
+    },
+    {
+      "architecture": {
+        "dec_blk_nums": [
+          2,
+          2,
+          2,
+          2
+        ],
+        "enc_blk_nums": [
+          2,
+          2,
+          4,
+          8
+        ],
+        "middle_blk_num": 12,
+        "source_file": "basicsr/models/archs/NAFNet_arch.py",
+        "width": 32
+      },
+      "artifact": {
+        "file": "nafnet_sidd_width32.onnx",
+        "sha256": "664cd08b00fd63b5ad12f839e718c13e8a632833bc7ea702b94a7a209d528ba9",
+        "size_bytes": 117090841
+      },
+      "checkpoint_load": {
+        "missing": [],
+        "state_dict_keys": 664,
+        "unexpected": []
+      },
+      "format": "ONNX",
+      "generated_at_utc": "2026-12-05T01:19:47.406020+00:00",
+      "input": {
+        "dtype": "float32",
+        "layout": "NCHW",
+        "name": "input",
+        "range": "[0, 1]",
+        "shape": [
+          1,
+          3,
+          "height",
+          "width"
+        ],
+        "spatial_multiple": 16
+      },
+      "model": "NAFNet-SIDD-width32",
+      "opset": 17,
+      "output": {
+        "dtype": "float32",
+        "layout": "NCHW",
+        "name": "output",
+        "shape": [
+          1,
+          3,
+          "height",
+          "width"
+        ]
+      },
+      "source": {
+        "code_license": "MIT",
+        "code_license_url": "https://github.com/megvii-research/NAFNet/blob/2b4af71ebe098a92a75910c233a3965a3e93ede4/LICENSE",
+        "revision_requested": "2b4af71ebe098a92a75910c233a3965a3e93ede4",
+        "revision_resolved": "2b4af71ebe098a92a75910c233a3965a3e93ede4",
+        "url": "https://github.com/megvii-research/NAFNet"
+      },
+      "weights": {
+        "file": "NAFNet-SIDD-width32.pth",
+        "google_drive_id": "1lsByk21Xw-6aW7epCwOQxvm6HYCQZPHZ",
+        "license_status": "not separately stated by the authors; redistribution and commercial use require written permission",
+        "redistribution": "blocked pending a written license and contract review",
+        "sha256": "89c70e808d1783b6c07911306e106aaf0d4f7f3da8c61078b99ff7f8929a26f4",
+        "size_bytes": 116861841,
+        "source": "official README Google Drive checkpoint",
+        "training": "official SIDD denoising checkpoint; no retraining or fine-tuning performed by this exporter"
+      }
+    }
+  ],
+  "schema": "nous-camera.night-models.v1",
+  "weights_policy": "checkpoints remain outside tools/output; artifacts with unresolved redistribution terms are validation-only and not Android catalog entries"
+}
