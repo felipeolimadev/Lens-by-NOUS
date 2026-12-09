@@ -63,7 +63,7 @@ class DefaultEnhancementRouter(
             native.applyZeroDceCurveMaps(buffer(), width, height, maps)
             executors += maps.activeAccelerator
             val neural = maps.activeAccelerator.contains("LiteRT", ignoreCase = true)
-            if (neural) models += "Zero-DCE++"
+            if (neural) models += "Zero-DCE"
             return if (neural) "executed" else "fallback:analytical_curve"
         }
         try {
