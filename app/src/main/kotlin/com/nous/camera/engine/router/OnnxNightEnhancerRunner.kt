@@ -54,21 +54,18 @@ class OnnxNightEnhancerRunner(
         val activeSession = getOrCreateSession(path) ?: return@withContext null
         var proxyBitmap: Bitmap? = null
         var enhancedProxy: Bitmap? = null
-        var scaledOutput: Bitmap? = null
         try {
             val geometry = ProxyGeometry.forBitmap(bitmap)
             proxyBitmap = Bitmap.createScaledBitmap(bitmap, geometry.proxyWidth, geometry.proxyHeight, true)
             val input = prepareInput(proxyBitmap, geometry)
             val output = runModel(activeSession, input, geometry) ?: return@withContext null
             enhancedProxy = outputToBitmap(output, geometry)
-            scaledOutput = Bitmap.createScaledBitmap(enhancedProxy, bitmap.width, bitmap.height, true)
-            blendWithOriginal(bitmap, scaledOutput, strength, protection)
-        } catch (_: Throwable) {
+            blendWithOriginal(bitmap, proxyBitmap, enhancedProxy, strength, protection)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             null
         } finally {
-            if (scaledOutput != null && scaledOutput !== bitmap && !scaledOutput.isRecycled) {
-                scaledOutput.recycle()
-            }
             if (enhancedProxy != null && enhancedProxy !== bitmap && !enhancedProxy.isRecycled) {
                 enhancedProxy.recycle()
             }
@@ -165,49 +162,71 @@ class OnnxNightEnhancerRunner(
 
     private fun blendWithOriginal(
         original: Bitmap,
+        proxyOriginal: Bitmap,
         enhanced: Bitmap,
         requestedStrength: Float,
         protection: NightEnhancementProtection,
     ): Bitmap {
         val width = original.width
         val height = original.height
-        val originalPixels = IntArray(width * height)
-        val enhancedPixels = IntArray(width * height)
-        original.getPixels(originalPixels, 0, width, 0, 0, width, height)
-        enhanced.getPixels(enhancedPixels, 0, width, 0, 0, width, height)
-        val outputPixels = IntArray(originalPixels.size)
+        val pw = proxyOriginal.width
+        val ph = proxyOriginal.height
+        require(enhanced.width == pw && enhanced.height == ph)
+        val before = IntArray(pw * ph)
+        val after = IntArray(pw * ph)
+        proxyOriginal.getPixels(before, 0, pw, 0, 0, pw, ph)
+        enhanced.getPixels(after, 0, pw, 0, 0, pw, ph)
         val skyGeometry = protection.maskGeometry(protection.skyMask, width, height)
         val skinGeometry = protection.maskGeometry(protection.skinMask, width, height)
-        val baseStrength = NightEnhancementSafety.baseBlendStrength(
-            requestedStrength = requestedStrength,
-            noiseEstimate = protection.noiseEstimate,
-        )
-
-        for (index in originalPixels.indices) {
-            val originalPixel = originalPixels[index]
-            val enhancedPixel = enhancedPixels[index]
-            val originalR = (originalPixel ushr 16) and 0xFF
-            val originalG = (originalPixel ushr 8) and 0xFF
-            val originalB = originalPixel and 0xFF
-            val enhancedR = (enhancedPixel ushr 16) and 0xFF
-            val enhancedG = (enhancedPixel ushr 8) and 0xFF
-            val enhancedB = enhancedPixel and 0xFF
-            val originalLuma = (0.2126f * originalR + 0.7152f * originalG + 0.0722f * originalB) / 255f
-            val originalMax = maxOf(originalR, originalG, originalB) / 255f
-            val skyWeight = protection.maskWeight(protection.skyMask, index, width, height, skyGeometry)
-            val skinWeight = protection.maskWeight(protection.skinMask, index, width, height, skinGeometry)
-            var blend = baseStrength
-            if (skyWeight > 0.5f) blend *= 0.18f
-            if (skinWeight > 0.5f) blend *= 0.55f
-            if (originalMax > 0.90f) blend *= 0.18f
-            if (originalLuma < 0.035f && protection.noiseEstimate > 0.018f) blend *= 0.45f
-            blend = blend.coerceIn(0f, 1f)
-            val r = (originalR + (enhancedR - originalR) * blend).roundToInt().coerceIn(0, 255)
-            val g = (originalG + (enhancedG - originalG) * blend).roundToInt().coerceIn(0, 255)
-            val b = (originalB + (enhancedB - originalB) * blend).roundToInt().coerceIn(0, 255)
-            outputPixels[index] = (originalPixel and -0x1000000) or (r shl 16) or (g shl 8) or b
+        val baseStrength = NightEnhancementSafety.baseBlendStrength(requestedStrength, protection.noiseEstimate)
+        val result = original.copy(Bitmap.Config.ARGB_8888, true)
+        val row = IntArray(width)
+        try {
+            for (y in 0 until height) {
+                original.getPixels(row, 0, width, 0, y, width, 1)
+                val fy = ((y + 0.5f) * ph / height - 0.5f).coerceIn(0f, (ph - 1).toFloat())
+                val y0 = fy.toInt()
+                val y1 = (y0 + 1).coerceAtMost(ph - 1)
+                val ty = fy - y0
+                for (x in 0 until width) {
+                    val p = row[x]
+                    val r = (p ushr 16) and 255
+                    val g = (p ushr 8) and 255
+                    val b = p and 255
+                    val luma = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+                    val peak = maxOf(r, g, b) / 255f
+                    val index = y * width + x
+                    var blend = baseStrength
+                    blend *= 1f - 0.82f * protection.maskWeight(protection.skyMask, index, width, height, skyGeometry)
+                    blend *= 1f - 0.45f * protection.maskWeight(protection.skinMask, index, width, height, skinGeometry)
+                    if (peak > 0.90f) blend *= 0.18f
+                    if (luma < 0.035f && protection.noiseEstimate > 0.018f) blend *= 0.45f
+                    val fx = ((x + 0.5f) * pw / width - 0.5f).coerceIn(0f, (pw - 1).toFloat())
+                    val x0 = fx.toInt()
+                    val x1 = (x0 + 1).coerceAtMost(pw - 1)
+                    val tx = fx - x0
+                    fun delta(shift: Int): Float {
+                        fun at(px: Int, py: Int): Float {
+                            val i = py * pw + px
+                            return (((after[i] ushr shift) and 255) - ((before[i] ushr shift) and 255)).toFloat()
+                        }
+                        val top = at(x0, y0) * (1f - tx) + at(x1, y0) * tx
+                        val bottom = at(x0, y1) * (1f - tx) + at(x1, y1) * tx
+                        return (top * (1f - ty) + bottom * ty).coerceIn(-64f, 64f)
+                    }
+                    // Transfer only the low-frequency correction, never the resized photograph.
+                    row[x] = (p and -0x1000000) or
+                        ((r + delta(16) * blend).roundToInt().coerceIn(0, 255) shl 16) or
+                        ((g + delta(8) * blend).roundToInt().coerceIn(0, 255) shl 8) or
+                        (b + delta(0) * blend).roundToInt().coerceIn(0, 255)
+                }
+                result.setPixels(row, 0, width, 0, y, width, 1)
+            }
+            return result
+        } catch (error: Throwable) {
+            result.recycle()
+            throw error
         }
-        return Bitmap.createBitmap(outputPixels, width, height, Bitmap.Config.ARGB_8888)
     }
 
     private fun getOrCreateSession(path: String): OrtSession? {
