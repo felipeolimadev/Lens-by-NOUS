@@ -179,6 +179,20 @@ internal object DeviceDiagnosticsCollector {
                             "raw10" to ImageFormat.RAW10, "raw12" to ImageFormat.RAW12,
                             "yuv420" to ImageFormat.YUV_420_888)
                         if (Build.VERSION.SDK_INT >= 34) formats["jpeg_r"] = ImageFormat.JPEG_R
+                        val rawSizes = streams?.takeIf { ImageFormat.RAW_SENSOR in it.outputFormats }?.getOutputSizes(ImageFormat.RAW_SENSOR).orEmpty()
+                        val eligibleRaw = rawSizes.filter { com.nous.camera.engine.raw.RawCaptureSupport.isUsableDimensions(it.width, it.height) }
+                        put("lens_raw_policy", JSONObject().apply {
+                            put("eligible_sizes", array(eligibleRaw.map { it.toString() }))
+                            put("minimum_frames", com.nous.camera.engine.raw.RawBurstCaptureController.MIN_BURST_FRAMES)
+                            put("status", when {
+                                rawSizes.isEmpty() -> "no_raw_stream"
+                                eligibleRaw.isEmpty() -> "blocked_by_current_size_budget"
+                                else -> "size_eligible_not_capture_validated"
+                            })
+                            put("minimum_burst_bytes_by_size", JSONObject().apply {
+                                for (size in rawSizes) put(size.toString(), size.width.toLong() * size.height * 2 * com.nous.camera.engine.raw.RawBurstCaptureController.MIN_BURST_FRAMES)
+                            })
+                        })
                         put("streams", JSONObject().apply {
                             for ((name, format) in formats) {
                                 put(name, JSONArray().apply {
