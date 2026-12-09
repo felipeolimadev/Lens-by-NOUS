@@ -159,7 +159,7 @@ fun CameraScreen(
     onOpenRoll: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
-    onJpegPersisted: (() -> Unit)? = null,
+    onJpegPersisted: ((String?, Int, String, Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -560,6 +560,8 @@ fun CameraScreen(
             }
             viewModel.onCaptureStarted()
             syncTargetRotation()
+            val captureRotation = capture.targetRotation
+            val captureLens = activeLensFacing.name
             val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
             capture.takePicture(
                 outputOptions,
@@ -567,7 +569,7 @@ fun CameraScreen(
                 object : ImageCapture.OnImageSavedCallback {
                     override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                         try {
-                            onJpegPersisted?.invoke()
+                            onJpegPersisted?.invoke(expectedCameraId, captureRotation, captureLens, shouldAttemptRaw)
                         } catch (_: Exception) {
                             mainExecutor.execute { viewModel.onCaptureFailed("Não foi possível registrar a captura de teste.") }
                             return
