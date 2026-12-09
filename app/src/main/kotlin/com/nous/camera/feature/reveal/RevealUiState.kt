@@ -30,6 +30,7 @@ sealed interface RevealUiState {
         val compareMode: CompareMode = CompareMode.SPLIT,
         val splitFraction: Float = 0.5f,
         val isSaving: Boolean = false,
+        val isExportingDiagnostic: Boolean = false,
         val hasSaved: Boolean = false,
         val snackbarEvent: RevealSnackbarEvent? = null,
         val rawCapturePayload: RawBurstCaptureController.RawCapturePayload? = null,

@@ -13,4 +13,5 @@ data class EnhancementResult(
     val enhancedPreview: Bitmap,
     val nativeOriginal: Bitmap,
     val nativeEnhanced: Bitmap,
+    val processingLog: String = "",
 )

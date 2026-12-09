@@ -13,6 +13,14 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
+import android.os.SystemClock
+
+data class AdaptivePhotoNetInference(
+    val recipe: AdaptivePhotoRecipe?,
+    val status: String,
+    val durationMs: Long,
+    val failure: String? = null,
+)
 
 /** Runs AdaptivePhotoNet against a small preview and returns adjustment parameters, not pixels. */
 class AdaptivePhotoNetRunner(
@@ -28,9 +36,17 @@ class AdaptivePhotoNetRunner(
     private var loadedPath: String? = null
 
     suspend fun estimateRecipe(bitmap: Bitmap, portrait: Boolean): AdaptivePhotoRecipe? =
+        estimateRecipeWithTrace(bitmap, portrait).recipe
+
+    suspend fun estimateRecipeWithTrace(bitmap: Bitmap, portrait: Boolean): AdaptivePhotoNetInference =
         withContext(inferenceDispatcher) {
-            val path = resolveModelPath() ?: return@withContext null
-            val activeSession = getOrCreateSession(path) ?: return@withContext null
+            val start = SystemClock.elapsedRealtime()
+            val path = resolveModelPath() ?: return@withContext AdaptivePhotoNetInference(
+                null, "unavailable", SystemClock.elapsedRealtime() - start, "Modelo não instalado",
+            )
+            val activeSession = getOrCreateSession(path) ?: return@withContext AdaptivePhotoNetInference(
+                null, "load_failed", SystemClock.elapsedRealtime() - start, "Falha ao carregar o modelo ONNX",
+            )
             val preview = Bitmap.createScaledBitmap(bitmap, INPUT_SIDE, INPUT_SIDE, true)
             try {
                 val pixels = IntArray(INPUT_SIDE * INPUT_SIDE)
@@ -58,17 +74,28 @@ class AdaptivePhotoNetRunner(
                             val scene = result.get(1).value.toFloatArray()
                             if (recipe.size != AdaptivePhotoRecipe.PARAMETER_COUNT ||
                                 scene.size != AdaptivePhotoRecipe.SCENE_COUNT
-                            ) return@withContext null
-                            AdaptivePhotoRecipe(
+                            ) return@withContext AdaptivePhotoNetInference(
+                                null, "invalid_output", SystemClock.elapsedRealtime() - start,
+                                "Formato de saída incompatível",
+                            )
+                            val interpreted = AdaptivePhotoRecipe(
                                 styleId = if (portrait) PORTRAIT_STYLE_ID else NATURAL_STYLE_ID,
                                 parameters = recipe.toList(),
                                 sceneProbabilities = scene.toList(),
                             )
+                            AdaptivePhotoNetInference(
+                                interpreted, "completed", SystemClock.elapsedRealtime() - start,
+                            )
                         }
                     }
                 }
-            } catch (_: Exception) {
-                null
+            } catch (error: Exception) {
+                AdaptivePhotoNetInference(
+                    null,
+                    "failed",
+                    SystemClock.elapsedRealtime() - start,
+                    error.javaClass.simpleName + ": " + (error.message ?: "sem detalhe"),
+                )
             } finally {
                 if (preview !== bitmap && !preview.isRecycled) preview.recycle()
             }

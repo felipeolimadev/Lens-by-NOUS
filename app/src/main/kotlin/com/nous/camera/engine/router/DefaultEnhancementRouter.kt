@@ -72,6 +72,7 @@ class DefaultEnhancementRouter(
             enhancedBitmap = guardedBitmap,
             activeAccelerator = accelerator,
             durationMs = durationMs,
+            executedModels = (branchA.acceleratorParts + branchB.acceleratorParts).distinct(),
         )
     }
 

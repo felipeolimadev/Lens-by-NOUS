@@ -20,6 +20,9 @@ val ciSigningEnabled = listOf(ciKeystorePath, ciKeystorePassword, ciKeyAlias, ci
 
 android {
     namespace = "com.nous.camera"
+    buildFeatures {
+        buildConfig = true
+    }
     compileSdk = 37
 
     defaultConfig {

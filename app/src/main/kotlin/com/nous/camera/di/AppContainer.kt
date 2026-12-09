@@ -9,6 +9,7 @@ import com.nous.camera.core.database.RoomPhotoRepository
 import com.nous.camera.core.datastore.DataStorePreferencesRepository
 import com.nous.camera.core.media.ExifBitmapLoader
 import com.nous.camera.core.media.MediaStorePhotoSaver
+import com.nous.camera.core.media.ProcessingDiagnosticExporter
 import com.nous.camera.core.model.NeuralModelId
 import com.nous.camera.core.model.pipeline.EnhancementRouter
 import com.nous.camera.core.model.pipeline.ImageAnalyzer
@@ -68,6 +69,10 @@ class AppContainer(context: Context) {
 
     val mediaStorePhotoSaver: MediaStorePhotoSaver by lazy {
         MediaStorePhotoSaver(appContext)
+    }
+
+    val processingDiagnosticExporter: ProcessingDiagnosticExporter by lazy {
+        ProcessingDiagnosticExporter(appContext)
     }
 
     val mediaSaver: MediaSaver
@@ -275,6 +280,7 @@ class AppContainer(context: Context) {
             orchestrator = orchestrator,
             photoRepository = photoRepository,
             preferencesRepository = preferencesRepository,
+            diagnosticExporter = processingDiagnosticExporter,
         )
     }
 

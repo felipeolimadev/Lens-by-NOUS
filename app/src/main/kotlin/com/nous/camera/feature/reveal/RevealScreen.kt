@@ -46,6 +46,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nous.camera.core.designsystem.OpticalDimensions
@@ -70,6 +72,7 @@ fun RevealScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val clipboardManager = LocalClipboardManager.current
 
     val snackbarEvent = (uiState as? RevealUiState.Loaded)?.snackbarEvent
     LaunchedEffect(snackbarEvent) {
@@ -94,6 +97,14 @@ fun RevealScreen(
         onCompareModeChange = viewModel::onCompareModeChange,
         onSplitFractionChange = viewModel::onSplitFractionChange,
         onSavePhoto = viewModel::onSavePhoto,
+        onCopyProcessingLog = {
+            val log = (uiState as? RevealUiState.Loaded)?.result?.processingLog.orEmpty()
+            if (log.isNotBlank()) {
+                clipboardManager.setText(AnnotatedString(log))
+                viewModel.onProcessingLogCopied()
+            }
+        },
+        onExportDiagnostic = viewModel::onExportDiagnostic,
         onRetry = viewModel::onRetry,
         modifier = modifier,
         onOpenModelSettings = onOpenModelSettings,
@@ -117,6 +128,8 @@ fun RevealScreenContent(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenModelSettings: (() -> Unit)? = null,
+    onCopyProcessingLog: () -> Unit = {},
+    onExportDiagnostic: () -> Unit = {},
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -174,6 +187,8 @@ fun RevealScreenContent(
                         onCompareModeChange = onCompareModeChange,
                         onSplitFractionChange = onSplitFractionChange,
                         onSavePhoto = onSavePhoto,
+                        onCopyProcessingLog = onCopyProcessingLog,
+                        onExportDiagnostic = onExportDiagnostic,
                         onOpenModelSettings = onOpenModelSettings,
                     )
                 }
@@ -249,6 +264,8 @@ private fun LoadedContent(
     onCompareModeChange: (CompareMode) -> Unit,
     onSplitFractionChange: (Float) -> Unit,
     onSavePhoto: () -> Unit,
+    onCopyProcessingLog: () -> Unit,
+    onExportDiagnostic: () -> Unit,
     onOpenModelSettings: (() -> Unit)? = null,
 ) {
     val spacing = MaterialTheme.spacing
@@ -346,6 +363,31 @@ private fun LoadedContent(
                 ) {
                     Text(
                         text = if (state.isSaving) "Salvando..." else "Salvar na galeria",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = spacing.s2),
+                horizontalArrangement = Arrangement.spacedBy(spacing.s3),
+            ) {
+                OutlinedButton(
+                    onClick = onCopyProcessingLog,
+                    enabled = !state.isSaving && !state.isExportingDiagnostic,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.weight(1f).heightIn(min = OpticalDimensions.touchTargetMin),
+                ) {
+                    Text("Copiar log", style = MaterialTheme.typography.labelLarge)
+                }
+                OutlinedButton(
+                    onClick = onExportDiagnostic,
+                    enabled = !state.isSaving && !state.isExportingDiagnostic,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.weight(1f).heightIn(min = OpticalDimensions.touchTargetMin),
+                ) {
+                    Text(
+                        if (state.isExportingDiagnostic) "Criando ZIP..." else "Salvar pacote ZIP",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }

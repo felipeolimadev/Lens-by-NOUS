@@ -122,7 +122,7 @@ class DefaultImageAnalyzer(
 
             // --- Receita parametrica para TODAS as cenas (incluindo noturnas) ---
             // O DecisionEngine modulara a forca depois; nao descartar cenas noturnas aqui.
-            val adaptiveRecipe = adaptivePhotoNetRunner?.estimateRecipe(
+            val adaptiveInference = adaptivePhotoNetRunner?.estimateRecipeWithTrace(
                 bitmap = proxyBitmap,
                 portrait = faces.isNotEmpty(),
             )
@@ -153,7 +153,10 @@ class DefaultImageAnalyzer(
                 analysisDurationMs = durationMs,
                 midtoneStdDev = metrics.midtoneStdDev,
                 subjectMask = subjectMaskResult,
-                adaptivePhotoRecipe = adaptiveRecipe,
+                adaptivePhotoRecipe = adaptiveInference?.recipe,
+                adaptivePhotoNetStatus = adaptiveInference?.status ?: "not_configured",
+                adaptivePhotoNetDurationMs = adaptiveInference?.durationMs ?: 0L,
+                adaptivePhotoNetFailure = adaptiveInference?.failure,
                 skinMask = skinMask,
                 skyMask = skyMask,
                 backgroundMask = backgroundMask,

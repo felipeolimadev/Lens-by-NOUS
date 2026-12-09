@@ -31,6 +31,7 @@ data class RouterOutput(
     val enhancedBitmap: Bitmap,
     val activeAccelerator: String,
     val durationMs: Long,
+    val executedModels: List<String> = emptyList(),
 )
 
 interface EnhancementRouter {

@@ -120,6 +120,9 @@ data class ImageDiagnosis(
     val midtoneStdDev: Float = 0.22f,
     val subjectMask: SubjectMask? = null,
     val adaptivePhotoRecipe: AdaptivePhotoRecipe? = null,
+    val adaptivePhotoNetStatus: String = "not_attempted",
+    val adaptivePhotoNetDurationMs: Long = 0L,
+    val adaptivePhotoNetFailure: String? = null,
     // Máscaras semânticas normalizadas [0f, 1f] na resolução do proxy (width * height).
     val skinMask: FloatArray = floatArrayOf(),
     val skyMask: FloatArray = floatArrayOf(),

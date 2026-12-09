@@ -3,6 +3,7 @@ package com.nous.camera.engine
 import android.graphics.Bitmap
 import android.os.SystemClock
 import com.nous.camera.core.model.EnhancementResult
+import com.nous.camera.core.model.ProcessingLogFormatter
 import com.nous.camera.core.model.pipeline.EnhancementRouter
 import com.nous.camera.core.model.pipeline.ImageAnalyzer
 import com.nous.camera.core.model.pipeline.PhotoEnhancementOrchestrator
@@ -167,6 +168,14 @@ class DefaultPhotoEnhancementOrchestrator(
                 enhancedPreview = enhancedPreview,
                 nativeOriginal = nativeOriginal,
                 nativeEnhanced = currentValidation.validatedBitmap,
+                processingLog = ProcessingLogFormatter.format(
+                    diagnosis = analyzedDiagnosis,
+                    plan = plan,
+                    quality = currentValidation.report,
+                    routerAccelerator = currentRouterOutput.activeAccelerator,
+                    routerDurationMs = currentRouterOutput.durationMs,
+                    executedModels = currentRouterOutput.executedModels,
+                ),
             )
         } finally {
             ownedRawPreview?.let { if (!it.isRecycled) it.recycle() }

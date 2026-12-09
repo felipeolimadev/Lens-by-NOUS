@@ -2,6 +2,7 @@ package com.nous.camera.feature.reveal
 
 import android.net.Uri
 import android.os.Build
+import com.nous.camera.core.media.ProcessingDiagnosticExporter
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nous.camera.core.designsystem.components.CompareMode
@@ -40,6 +41,7 @@ class RevealViewModel(
     private val orchestrator: PhotoEnhancementOrchestrator,
     private val photoRepository: PhotoRepository,
     private val preferencesRepository: PreferencesRepository,
+    private val diagnosticExporter: ProcessingDiagnosticExporter,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<RevealUiState>(
@@ -184,6 +186,65 @@ class RevealViewModel(
                     } else {
                         current
                     }
+                }
+            }
+        }
+    }
+
+    fun onProcessingLogCopied() {
+        _uiState.update { current ->
+            if (current is RevealUiState.Loaded) current.copy(
+                snackbarEvent = RevealSnackbarEvent("Log de processamento copiado"),
+            ) else current
+        }
+    }
+
+    fun onExportDiagnostic() {
+        val loaded = _uiState.value as? RevealUiState.Loaded ?: return
+        if (loaded.isExportingDiagnostic) return
+        _uiState.update { current ->
+            if (current is RevealUiState.Loaded) current.copy(isExportingDiagnostic = true, snackbarEvent = null)
+            else current
+        }
+        viewModelScope.launch {
+            try {
+                val sourceUri = Uri.parse(sourceUriString)
+                val processed = withContext(Dispatchers.Default) {
+                    orchestrator.blendForExport(
+                        original = loaded.result.nativeOriginal,
+                        enhanced = loaded.result.nativeEnhanced,
+                        alpha = loaded.intensityPercent / 100f,
+                    )
+                }
+                val uri = try {
+                    diagnosticExporter.export(
+                        sourceUri = sourceUri,
+                        processed = processed,
+                        processingLog = loaded.result.processingLog,
+                        intensityPercent = loaded.intensityPercent,
+                    )
+                } finally {
+                    if (processed !== loaded.result.nativeOriginal &&
+                        processed !== loaded.result.nativeEnhanced && !processed.isRecycled
+                    ) processed.recycle()
+                }
+                _uiState.update { current ->
+                    if (current is RevealUiState.Loaded) current.copy(
+                        isExportingDiagnostic = false,
+                        snackbarEvent = RevealSnackbarEvent("Pacote salvo em Download/NOUS"),
+                    ) else current
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _uiState.update { current ->
+                    if (current is RevealUiState.Loaded) current.copy(
+                        isExportingDiagnostic = false,
+                        snackbarEvent = RevealSnackbarEvent(
+                            error.message ?: "Não foi possível exportar o pacote de diagnóstico.",
+                            isError = true,
+                        ),
+                    ) else current
                 }
             }
         }
