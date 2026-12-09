@@ -86,6 +86,7 @@ fun SettingsScreen(
         modifier = modifier,
         modelsState = modelsState,
         onDownloadEssentialPack = viewModel::onDownloadEssentialPack,
+        onDownloadModel = viewModel::onDownloadModel,
         onOpenModelDetails = onOpenModelSettings ?: {},
         diagnosticContent = { DeviceDiagnosticsSection(viewModel) },
     )
@@ -103,6 +104,7 @@ internal fun SettingsScreenContent(
     modifier: Modifier = Modifier,
     modelsState: List<NeuralModelItemState> = defaultCatalogPreviewState(),
     onDownloadEssentialPack: () -> Unit = {},
+    onDownloadModel: (NeuralModelId) -> Unit = {},
     onOpenModelDetails: () -> Unit = {},
     diagnosticContent: (@Composable () -> Unit)? = null,
 ) {
@@ -230,6 +232,7 @@ internal fun SettingsScreenContent(
                     NeuralModelsSectionContent(
                         modelsState = modelsState,
                         onDownloadEssentialPack = onDownloadEssentialPack,
+                        onDownloadModel = onDownloadModel,
                         onOpenModelDetails = onOpenModelDetails,
                     )
                 }
@@ -366,6 +369,7 @@ private fun SettingsSwitchRow(
 private fun NeuralModelsSectionContent(
     modelsState: List<NeuralModelItemState>,
     onDownloadEssentialPack: () -> Unit,
+    onDownloadModel: (NeuralModelId) -> Unit,
     onOpenModelDetails: () -> Unit,
 ) {
     val spacing = MaterialTheme.spacing
@@ -389,6 +393,23 @@ private fun NeuralModelsSectionContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            modelsState.firstOrNull { it.spec.id == NeuralModelId.ADAPTIVE_PHOTO_NET_INT8 }?.let { item ->
+                Text("AdaptivePhotoNet · revelação opcional (6,6 MB)", style = MaterialTheme.typography.titleSmall)
+                Text(when (item.state) {
+                    is ModelInstallState.Installed -> "Instalado"
+                    is ModelInstallState.Downloading -> "Baixando…"
+                    is ModelInstallState.Failed -> "Falha na instalação; tente novamente."
+                    else -> "Não instalado"
+                }, style = MaterialTheme.typography.bodySmall)
+                if (item.state !is ModelInstallState.Installed) {
+                    OutlinedButton(
+                        onClick = { onDownloadModel(NeuralModelId.ADAPTIVE_PHOTO_NET_INT8) },
+                        enabled = item.state !is ModelInstallState.Downloading,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Instalar AdaptivePhotoNet") }
+                }
+            }
 
             // Unified pipeline status card
             Surface(
