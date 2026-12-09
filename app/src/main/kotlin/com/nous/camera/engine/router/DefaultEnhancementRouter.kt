@@ -72,13 +72,17 @@ class DefaultEnhancementRouter(
                     OperationType.RAW_HDR_MERGE -> if (diagnosis.hasRawBurst) "executed" else "skipped"
                     OperationType.NIGHT_RESTORATION -> {
                         flush()
-                        val result = onnxNightEnhancerRunner.enhance(
+                        val result = try { onnxNightEnhancerRunner.enhance(
                             current, op.strength, NightEnhancementProtection(
                                 isIntentionalLowKeyNight = diagnosis.isIntentionalLowKeyNight,
                                 noiseEstimate = diagnosis.residualNoiseLevel,
                                 skyMask = diagnosis.skyMask, skinMask = diagnosis.skinMask,
                             ),
-                        )
+                        ) } finally {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                                onnxNightEnhancerRunner.invalidateLoadedModel()
+                            }
+                        }
                         if (result != null) {
                             replace(result)
                             models += "HVI-CIDNet"
