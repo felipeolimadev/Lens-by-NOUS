@@ -6,7 +6,9 @@ import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.nous.camera.core.model.FaceDetectionStatus
 import com.nous.camera.core.model.FaceRegion
+import kotlinx.coroutines.CancellationException
 import com.nous.camera.core.model.NormalizedRect
 import kotlin.coroutines.resume
 import kotlin.math.max
@@ -16,6 +18,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 data class FaceAnalysisOutput(
     val faces: List<FaceRegion>,
     val backgroundLuminance: Float,
+    val status: FaceDetectionStatus = FaceDetectionStatus.NOT_RUN,
 )
 
 /**
@@ -73,17 +76,19 @@ class MlKitFaceAnalyzer(
         val activeDetector = detector ?: return FaceAnalysisOutput(
             faces = emptyList(),
             backgroundLuminance = fallbackMeanLuminance,
+            status = FaceDetectionStatus.UNAVAILABLE,
         )
 
-        val detectedFaces = runCatching {
+        val detectedFaces = try {
             awaitFaces(activeDetector, InputImage.fromBitmap(proxyBitmap, 0))
-        }.getOrDefault(emptyList())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return FaceAnalysisOutput(emptyList(), fallbackMeanLuminance, FaceDetectionStatus.FAILED)
+        }
 
         if (detectedFaces.isEmpty()) {
-            return FaceAnalysisOutput(
-                faces = emptyList(),
-                backgroundLuminance = fallbackMeanLuminance,
-            )
+            return FaceAnalysisOutput(emptyList(), fallbackMeanLuminance, FaceDetectionStatus.NO_FACES)
         }
 
         val regions = detectedFaces.mapNotNull { face ->
@@ -91,10 +96,7 @@ class MlKitFaceAnalyzer(
         }
 
         if (regions.isEmpty()) {
-            return FaceAnalysisOutput(
-                faces = emptyList(),
-                backgroundLuminance = fallbackMeanLuminance,
-            )
+            return FaceAnalysisOutput(emptyList(), fallbackMeanLuminance, FaceDetectionStatus.NO_VALID_REGIONS)
         }
 
         val backgroundLuminance = computeBackgroundLuminance(
@@ -108,6 +110,7 @@ class MlKitFaceAnalyzer(
         return FaceAnalysisOutput(
             faces = regions,
             backgroundLuminance = backgroundLuminance,
+            status = FaceDetectionStatus.DETECTED,
         )
     }
 
