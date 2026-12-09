@@ -70,6 +70,10 @@ object PointAndShootPolicy {
         }
         return EnhancementPlan(diagnosis.sceneProfile,
             if (operations.isEmpty()) "Original preservado" else "${operations.size} etapas planejadas",
-            operations.isEmpty(), operations, skipped)
+            operations.isEmpty(), operations.sortedBy { op -> when (op.type) {
+                OperationType.RAW_HDR_MERGE -> 0
+                OperationType.RESIDUAL_DENOISE -> 1
+                else -> 2
+            } }, skipped)
     }
 }
