@@ -61,12 +61,20 @@ class DefaultImageAnalyzer(
                 height = ph,
                 fallbackMeanLuminance = metrics.meanLuminance,
             )
-            val subjectMaskResult = subjectSegmenter.segmentSubject(
+            // Use cheap geometry for known faces; neural saliency is only useful for a plausible backlit subject without a detected face.
+            val useNeuralMask = faceOutput.faces.isEmpty() && metrics.p95Luminance >= 0.68f &&
+                metrics.p05Luminance <= 0.25f && metrics.meanLuminance in 0.24f..0.62f
+            val subjectMaskResult = try { subjectSegmenter.segmentSubject(
                 proxyArgb = argb,
                 width = pw,
                 height = ph,
                 faces = faceOutput.faces,
-            )
+                allowNeural = useNeuralMask,
+            ) } finally {
+                if (useNeuralMask) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    subjectSegmenter.releaseSession()
+                }
+            }
 
             // --- Mascaras semanticas multiclasse (PH-03) ---
             val skinMask = buildSkinMask(argb, pw, ph, faceOutput.faces)
