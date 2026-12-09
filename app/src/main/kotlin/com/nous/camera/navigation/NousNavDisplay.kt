@@ -1,5 +1,7 @@
 package com.nous.camera.navigation
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -22,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
@@ -30,6 +33,10 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import com.nous.camera.feature.tests.PhotoTestSessionScreen
+import com.nous.camera.feature.tests.TestScenario
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -94,7 +101,7 @@ fun NousNavDisplay(
         WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND,
     )
     val currentRoute = backStack.lastOrNull()
-    val showNavigationRail = isMediumOrExpanded && currentRoute !is NousRoute.RevealRoute
+    val showNavigationRail = isMediumOrExpanded && currentRoute !is NousRoute.RevealRoute && currentRoute !is NousRoute.PhotoTestCameraRoute && currentRoute != NousRoute.PhotoTestSessionRoute
 
     Row(modifier = modifier.fillMaxSize()) {
         if (showNavigationRail) {
@@ -161,12 +168,64 @@ fun NousNavDisplay(
                     )
                 }
 
+                entry<NousRoute.PhotoTestSessionRoute> {
+                    PhotoTestSessionScreen(
+                        container = appContainer,
+                        onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
+                        onCapture = { scenario, attempt ->
+                            backStack.add(NousRoute.PhotoTestCameraRoute(scenario.id, attempt))
+                        },
+                        onResumeCapture = { scenario, attempt ->
+                            backStack.add(NousRoute.RevealRoute(
+                                imageUri = appContainer.photoTestSession.source(scenario, attempt),
+                                isImported = false, testScenario = scenario.id, testAttempt = attempt,
+                            ))
+                        },
+                    )
+                }
+
+                entry<NousRoute.PhotoTestCameraRoute> { key ->
+                    val scenario = TestScenario.fromId(key.scenario)
+                    val context = LocalContext.current
+                    val cameraViewModel: CameraViewModel = viewModel(
+                        key = "test_" + key.attempt,
+                        factory = appContainer.cameraViewModelFactory(key.scenario, key.attempt),
+                    )
+                    Column(Modifier.fillMaxSize()) {
+                        TextButton(onClick = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() }) {
+                            Text("Voltar à sessão")
+                        }
+                        Text(scenario.title + " · " + scenario.instruction,
+                            modifier = Modifier.padding(horizontal = MaterialTheme.spacing.s4),
+                            style = MaterialTheme.typography.bodyMedium)
+                        CameraScreen(
+                            viewModel = cameraViewModel,
+                            rawCapturePayloadStore = appContainer.rawCapturePayloadStore,
+                            onJpegPersisted = { appContainer.photoTestSession.markCaptured(scenario, key.attempt) },
+                            onPhotoReadyForReveal = { uri, imported ->
+                                if (backStack.lastOrNull() == key) {
+                                    if (imported) Toast.makeText(context, "Use a câmera para este teste.", Toast.LENGTH_SHORT).show()
+                                    else {
+                                        backStack.removeLastOrNull()
+                                        backStack.add(NousRoute.RevealRoute(uri, false, key.scenario, key.attempt))
+                                    }
+                                }
+                            },
+                            onOpenRoll = { Toast.makeText(context, "Conclua ou volte à sessão de testes.", Toast.LENGTH_SHORT).show() },
+                            onOpenSettings = { Toast.makeText(context, "Volte à sessão para acessar ajustes.", Toast.LENGTH_SHORT).show() },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
                 entry<NousRoute.RevealRoute> { key ->
                     val revealViewModel: RevealViewModel = viewModel(
-                        key = "${key.imageUri}_${key.isImported}",
+                        key = "${key.imageUri}_${key.isImported}_${key.testAttempt}",
                         factory = appContainer.revealViewModelFactory(
                             sourceUriString = key.imageUri,
                             isImported = key.isImported,
+                            testScenario = key.testScenario,
+                            testAttempt = key.testAttempt,
                         ),
                     )
                     RevealScreen(
@@ -229,6 +288,7 @@ fun NousNavDisplay(
                     )
                     SettingsScreen(
                         viewModel = settingsViewModel,
+                        onOpenPhotoTests = { backStack.add(NousRoute.PhotoTestSessionRoute) },
                         onBack = {
                             if (backStack.size > 1) {
                                 backStack.removeLastOrNull()
