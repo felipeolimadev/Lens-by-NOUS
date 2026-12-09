@@ -117,8 +117,7 @@ class DefaultImageAnalyzer(
                 isNightScene = nightResult.isNight,
             )
 
-            // --- Receita parametrica para TODAS as cenas (incluindo noturnas) ---
-            // O DecisionEngine modulara a forca depois; nao descartar cenas noturnas aqui.
+            // Conditional natural retouch inference; skip when another tonal route is better.
             val needsRecipe = !isIntentionalLowKeyNight && !nightResult.isNight && !isBacklitPortrait &&
                 metrics.meanLuminance in 0.36f..0.74f && metrics.contrastSpan < 0.44f && metrics.midtoneStdDev < 0.17f && metrics.noiseEstimate < 0.020f
             val adaptiveInference = if (needsRecipe) adaptivePhotoNetRunner?.estimateRecipeWithTrace(
@@ -146,6 +145,7 @@ class DefaultImageAnalyzer(
                 labMeanB = metrics.labMeanB,
                 saturationMean = metrics.saturationMean,
                 faces = faces,
+                faceDetectionStatus = faceOutput.status,
                 backgroundLuminance = bgLuma,
                 isIntentionalLowKeyNight = isIntentionalLowKeyNight,
                 sceneProfile = sceneProfile,
