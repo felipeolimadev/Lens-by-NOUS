@@ -8,6 +8,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.SystemClock
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
+import android.view.Surface
+import android.view.View
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
@@ -229,6 +234,37 @@ fun CameraScreen(
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var boundCameraId by remember { mutableStateOf<String?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var boundPreview by remember { mutableStateOf<Preview?>(null) }
+    var boundAnalysis by remember { mutableStateOf<ImageAnalysis?>(null) }
+
+    fun syncTargetRotation() {
+        val rotation = previewView.display?.rotation ?: return
+        boundPreview?.targetRotation = rotation
+        imageCapture?.targetRotation = rotation
+        boundAnalysis?.targetRotation = rotation
+    }
+
+    DisposableEffect(previewView) {
+        val manager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val displayListener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (previewView.display?.displayId == displayId) syncTargetRotation()
+            }
+        }
+        val attachListener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = syncTargetRotation()
+            override fun onViewDetachedFromWindow(v: View) = Unit
+        }
+        manager.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        previewView.addOnAttachStateChangeListener(attachListener)
+        syncTargetRotation()
+        onDispose {
+            manager.unregisterDisplayListener(displayListener)
+            previewView.removeOnAttachStateChangeListener(attachListener)
+        }
+    }
     val latestJpegCaptureMetadata = remember {
         AtomicReference<RawBurstCaptureController.JpegCaptureMetadata?>(null)
     }
@@ -239,6 +275,8 @@ fun CameraScreen(
             boundCamera = null
             boundCameraId = null
             imageCapture = null
+            boundPreview = null
+            boundAnalysis = null
             analysisExecutor.shutdown()
             captureExecutor.shutdown()
             rawCaptureController.close()
@@ -283,11 +321,14 @@ fun CameraScreen(
         }
         boundProvider = cameraProvider
 
+        val targetRotation = previewView.display?.rotation ?: Surface.ROTATION_0
         val preview = Preview.Builder()
+            .setTargetRotation(targetRotation)
             .build()
             .also { it.surfaceProvider = previewView.surfaceProvider }
 
         val captureUseCaseBuilder = ImageCapture.Builder()
+            .setTargetRotation(targetRotation)
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             .setFlashMode(activeFlashMode.toCameraXFlashMode())
         Camera2Interop.Extender(captureUseCaseBuilder)
@@ -317,6 +358,7 @@ fun CameraScreen(
         val captureUseCase = captureUseCaseBuilder.build()
 
         val analysisUseCase = ImageAnalysis.Builder()
+            .setTargetRotation(targetRotation)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setResolutionSelector(
                 ResolutionSelector.Builder()
@@ -409,6 +451,9 @@ fun CameraScreen(
             boundCamera = camera
             boundCameraId = Camera2CameraInfo.from(camera.cameraInfo).cameraId
             imageCapture = captureUseCase
+            boundPreview = preview
+            boundAnalysis = analysisUseCase
+            syncTargetRotation()
 
             val exposureState = camera.cameraInfo.exposureState
             if (exposureState.isExposureCompensationSupported) {
@@ -422,6 +467,8 @@ fun CameraScreen(
             boundCamera = null
             boundCameraId = null
             imageCapture = null
+            boundPreview = null
+            boundAnalysis = null
             viewModel.onHardwareError(
                 error.message ?: "A câmera pode estar em uso por outro aplicativo.",
             )
@@ -434,6 +481,8 @@ fun CameraScreen(
                 boundCamera = null
                 boundCameraId = null
                 imageCapture = null
+                boundPreview = null
+                boundAnalysis = null
             }
         }
     }
@@ -509,6 +558,7 @@ fun CameraScreen(
                 return@CameraScreenContent
             }
             viewModel.onCaptureStarted()
+            syncTargetRotation()
             val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
             capture.takePicture(
                 outputOptions,
