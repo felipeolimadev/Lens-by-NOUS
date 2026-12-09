@@ -55,6 +55,7 @@ object ProcessingLogFormatter {
         appendLine("router.accelerator=$routerAccelerator")
         appendLine("router.duration_ms=$routerDurationMs")
         appendLine("router.models_executed=${executedModels.joinToString(",").ifBlank { "none" }}")
+        quality.outputMeanRgbDelta?.let { appendLine("output.mean_abs_rgb_delta=${it.fmt()}") }
         appendLine("quality.passed=${quality.passed}")
         appendLine("quality.ssim=${quality.structuralSimilarity.fmt()}")
         appendLine("quality.highlight_clip_delta=${quality.highlightClipDelta.fmt()}")
