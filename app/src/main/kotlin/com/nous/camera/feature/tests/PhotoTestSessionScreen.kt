@@ -12,7 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -27,7 +27,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -182,6 +188,6 @@ fun PhotoTestSessionScreen(
         }) { Text("Limpar") } }, dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancelar") } })
     if (confirmExport) AlertDialog(onDismissRequest = { confirmExport = false }, title = { Text("Exportar fotos e diagnóstico?") },
         text = { Text("O ZIP contém as fotos originais, resultados e dados técnicos do aparelho. Revise o conteúdo antes de compartilhar. Nenhum envio automático será feito.") },
-        confirmButton = { TextButton(onClick = { confirmExport = false; exporter.launch("Lens_Test_Session.zip") }) { Text("Salvar ZIP") } },
+        confirmButton = { TextButton(onClick = { confirmExport = false; try { exporter.launch("Lens_Test_Session.zip") } catch (_: Exception) { message = "Seletor de arquivos indisponível." } }) { Text("Salvar ZIP") } },
         dismissButton = { TextButton(onClick = { confirmExport = false }) { Text("Cancelar") } })
 }
