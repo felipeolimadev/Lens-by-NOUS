@@ -104,7 +104,7 @@ class DefaultPhotoEnhancementOrchestrator(
                     previewOriginal.height.coerceAtLeast(1),
                     true,
                 )
-                ownedRawPreview = rawPreview
+                ownedRawPreview = rawPreview.takeIf { it !== rawResult.bitmap }
                 val rawDiagnosis = imageAnalyzer.analyze(rawPreview).copy(
                     width = nativeOriginal.width,
                     height = nativeOriginal.height,
@@ -149,8 +149,9 @@ class DefaultPhotoEnhancementOrchestrator(
                 totalProcessingMs = elapsedBeforeValidation,
             )
             // The safe candidate, not the unchecked result, is used by preview and export.
-            val safetyAlpha = firstValidation.report.recommendedAlpha.coerceIn(0f, 1f)
-            val rejected = !firstValidation.report.passed || !safetyAlpha.isFinite()
+            val recommendation = firstValidation.report.recommendedAlpha
+            val rejected = !recommendation.isFinite() || recommendation <= 0f
+            val safetyAlpha = if (rejected) 0f else recommendation.coerceIn(0f, if (firstValidation.report.passed) 1f else 0.5f)
             val reduced = !rejected && safetyAlpha < 0.999f
             val safeBitmap = when {
                 rejected -> nativeOriginal.copy(Bitmap.Config.ARGB_8888, false)
@@ -165,7 +166,8 @@ class DefaultPhotoEnhancementOrchestrator(
                 activeAccelerator = activeAccelerator,
                 totalProcessingMs = firstValidation.report.totalProcessingMs,
             ) else null
-            val secondRejected = secondValidation != null && !secondValidation.report.passed
+            val secondRejected = secondValidation != null && (!secondValidation.report.passed ||
+                !secondValidation.report.recommendedAlpha.isFinite() || secondValidation.report.recommendedAlpha < 0.999f)
             val reverted = rejected || secondRejected
             val finalBitmap = when {
                 secondRejected -> nativeOriginal.copy(Bitmap.Config.ARGB_8888, false)
