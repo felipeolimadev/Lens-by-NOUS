@@ -6,7 +6,6 @@ import android.net.Uri
 import android.util.AtomicFile
 import com.nous.camera.core.model.EnhancementResult
 import java.io.File
-import java.io.IOException
 import java.io.OutputStream
 import java.util.UUID
 import java.util.zip.ZipEntry
@@ -114,7 +113,7 @@ class PhotoTestSessionStore(context: Context) {
                     if (captureContext.isFile) metadata.put("camera_capture_context", JSONObject(captureContext.readText()))
                     metadata.put("requested_scenario", s.id)
                     metadata.put("output_intensity_percent", 100)
-                    metadata.put("test_output", "quality_gate_approved_auto_candidate_at_100_percent")
+                    metadata.put("test_output", "quality_gate_selected_auto_output_at_100_percent")
                     metadata.put("original_exif_preserved", true)
                     metadata.put("processed_exif", "normalized_pixels_no_source_exif_copy")
                     writeText(File(dir, "capture.json"), metadata.toString(2))
@@ -163,7 +162,9 @@ class PhotoTestSessionStore(context: Context) {
         }
     }
 
-    suspend fun reset() = withContext(Dispatchers.IO) { lock.withLock { root.deleteRecursively() } }
+    suspend fun reset() = withContext(Dispatchers.IO) { lock.withLock {
+        check(!root.exists() || root.deleteRecursively()) { "Não foi possível limpar a sessão." }
+    } }
 
     private fun writeText(file: File, value: String) = atomicWrite(file) { it.write(value.toByteArray(Charsets.UTF_8)) }
     private fun atomicWrite(file: File, write: (OutputStream) -> Unit) {
