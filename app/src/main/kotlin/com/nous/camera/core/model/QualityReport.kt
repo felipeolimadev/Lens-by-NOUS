@@ -12,4 +12,5 @@ data class QualityReport(
     val adjustmentNotes: List<String>,
     val totalProcessingMs: Long,
     val activeAccelerator: String,
+    val operationOutcomes: Map<OperationType, String> = emptyMap(),
 )
