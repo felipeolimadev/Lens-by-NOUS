@@ -62,8 +62,9 @@ class DefaultImageAnalyzer(
                 fallbackMeanLuminance = metrics.meanLuminance,
             )
             // Use cheap geometry for known faces; neural saliency is only useful for a plausible backlit subject without a detected face.
-            val useNeuralMask = faceOutput.faces.isEmpty() && metrics.p95Luminance >= 0.68f &&
-                metrics.p05Luminance <= 0.25f && metrics.meanLuminance in 0.24f..0.62f
+            val useNeuralMask = SubjectInferencePolicy.shouldRunNeural(
+                faceOutput.faces.size, metrics.p05Luminance, metrics.p95Luminance, metrics.meanLuminance,
+            )
             val subjectMaskResult = try { subjectSegmenter.segmentSubject(
                 proxyArgb = argb,
                 width = pw,
