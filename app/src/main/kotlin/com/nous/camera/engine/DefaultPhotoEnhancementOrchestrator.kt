@@ -10,6 +10,7 @@ import com.nous.camera.core.model.pipeline.PhotoEnhancementOrchestrator
 import com.nous.camera.core.model.pipeline.ProcessingStage
 import com.nous.camera.core.model.pipeline.QualityValidator
 import com.nous.camera.engine.decision.DecisionEngine
+import com.nous.camera.engine.decision.PointAndShootPolicy
 import com.nous.camera.engine.raw.RawBurstBitmapProcessor
 import com.nous.camera.engine.raw.RawBurstCaptureController
 import com.nous.camera.engine.raw.RawBurstProcessingContract
@@ -123,7 +124,7 @@ class DefaultPhotoEnhancementOrchestrator(
             ownedRawPreview?.recycle()
             ownedRawPreview = null
 
-            val plan = decisionEngine.createPlan(analyzedDiagnosis)
+            val plan = PointAndShootPolicy.refine(analyzedDiagnosis, decisionEngine.createPlan(analyzedDiagnosis))
 
             onStageChanged(ProcessingStage.ENHANCING)
             val currentRouterOutput = enhancementRouter.process(
@@ -139,7 +140,7 @@ class DefaultPhotoEnhancementOrchestrator(
                 rawResult?.acceleratorLabel?.takeIf { analyzedDiagnosis.hasRawBurst },
                 currentRouterOutput.activeAccelerator,
             ).joinToString(" + ")
-            val currentValidation = qualityValidator.validate(
+            val firstValidation = qualityValidator.validate(
                 originalBitmap = nativeOriginal,
                 candidateBitmap = currentRouterOutput.enhancedBitmap,
                 diagnosis = analyzedDiagnosis,
@@ -147,7 +148,49 @@ class DefaultPhotoEnhancementOrchestrator(
                 activeAccelerator = activeAccelerator,
                 totalProcessingMs = elapsedBeforeValidation,
             )
+            // The safe candidate, not the unchecked result, is used by preview and export.
+            val safetyAlpha = firstValidation.report.recommendedAlpha.coerceIn(0f, 1f)
+            val rejected = !firstValidation.report.passed || !safetyAlpha.isFinite()
+            val reduced = !rejected && safetyAlpha < 0.999f
+            val safeBitmap = when {
+                rejected -> nativeOriginal.copy(Bitmap.Config.ARGB_8888, false)
+                reduced -> blendForExport(nativeOriginal, firstValidation.validatedBitmap, safetyAlpha)
+                else -> firstValidation.validatedBitmap
+            }
+            val secondValidation = if (reduced) qualityValidator.validate(
+                originalBitmap = nativeOriginal,
+                candidateBitmap = safeBitmap,
+                diagnosis = analyzedDiagnosis,
+                plan = plan,
+                activeAccelerator = activeAccelerator,
+                totalProcessingMs = firstValidation.report.totalProcessingMs,
+            ) else null
+            val secondRejected = secondValidation != null && !secondValidation.report.passed
+            val reverted = rejected || secondRejected
+            val finalBitmap = when {
+                secondRejected -> nativeOriginal.copy(Bitmap.Config.ARGB_8888, false)
+                secondValidation != null -> secondValidation.validatedBitmap
+                else -> safeBitmap
+            }
+            val outcomeMap = currentRouterOutput.operationOutcomes.mapValues { (_, status) ->
+                if (reverted && (status == "executed" || status.startsWith("fallback:"))) "reverted:quality_gate" else status
+            }
+            val report = (secondValidation?.report ?: firstValidation.report).copy(
+                passed = !reverted,
+                recommendedAlpha = if (reverted) 0f else safetyAlpha,
+                adjustmentNotes = firstValidation.report.adjustmentNotes + when {
+                    reverted -> listOf("Candidato rejeitado pelo QualityGate; original preservado.")
+                    reduced -> listOf("Intensidade de seguranca aplicada aos pixels antes da exportacao.")
+                    else -> emptyList()
+                },
+                operationOutcomes = outcomeMap,
+            )
+            val currentValidation = com.nous.camera.core.model.pipeline.QualityValidationOutput(finalBitmap, report)
             validation = currentValidation
+            listOf(firstValidation.validatedBitmap, currentRouterOutput.enhancedBitmap, safeBitmap, secondValidation?.validatedBitmap)
+                .filterNotNull().distinct().forEach { bitmap ->
+                    if (bitmap !== finalBitmap && bitmap !== nativeOriginal && bitmap !== ownedRawBitmap && !bitmap.isRecycled) bitmap.recycle()
+                }
 
             val enhancedPreview = if (plan.isAlreadyBalanced || plan.operations.isEmpty()) {
                 previewOriginal.copy(Bitmap.Config.ARGB_8888, false)
