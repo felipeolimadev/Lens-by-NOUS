@@ -11,12 +11,12 @@ import com.nous.camera.core.model.SkippedOperation
  * Thresholds are initial engineering defaults, not device-calibrated measurements.
  */
 object PointAndShootPolicy {
-    fun refine(diagnosis: ImageDiagnosis, proposed: EnhancementPlan): EnhancementPlan {
+    fun refine(diagnosis: ImageDiagnosis, proposal: EnhancementPlan): EnhancementPlan {
         val operations = mutableListOf<PlannedOperation>()
         fun add(type: OperationType, strength: Float, reason: String) {
             operations += PlannedOperation(type, strength.coerceIn(0f, 1f), reason)
         }
-        fun proposed(type: OperationType) = proposed.operations.firstOrNull { it.type == type }
+        fun proposed(type: OperationType) = proposal.operations.firstOrNull { it.type == type }
 
         if (diagnosis.hasRawBurst) {
             add(OperationType.RAW_HDR_MERGE, 1f, "Fusao RAW aprovada antes da revelacao.")
