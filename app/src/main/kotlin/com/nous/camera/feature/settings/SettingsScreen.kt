@@ -87,6 +87,7 @@ fun SettingsScreen(
         modelsState = modelsState,
         onDownloadEssentialPack = viewModel::onDownloadEssentialPack,
         onOpenModelDetails = onOpenModelSettings ?: {},
+        diagnosticContent = { DeviceDiagnosticsSection(viewModel) },
     )
 }
 
@@ -103,6 +104,7 @@ internal fun SettingsScreenContent(
     modelsState: List<NeuralModelItemState> = defaultCatalogPreviewState(),
     onDownloadEssentialPack: () -> Unit = {},
     onOpenModelDetails: () -> Unit = {},
+    diagnosticContent: (@Composable () -> Unit)? = null,
 ) {
     val spacing = MaterialTheme.spacing
     val layoutDirection = LocalLayoutDirection.current
@@ -230,6 +232,12 @@ internal fun SettingsScreenContent(
                         onDownloadEssentialPack = onDownloadEssentialPack,
                         onOpenModelDetails = onOpenModelDetails,
                     )
+                }
+            }
+
+            if (diagnosticContent != null) {
+                item(key = "device_diagnostics_section") {
+                    SettingsSectionCard(title = "Laboratório de diagnóstico") { diagnosticContent() }
                 }
             }
 
@@ -377,7 +385,7 @@ private fun NeuralModelsSectionContent(
             verticalArrangement = Arrangement.spacedBy(spacing.s3),
         ) {
             Text(
-                text = "A pipeline neural unificada de 9 modelos roda 100% offline. Os pesos são baixados uma vez do Hugging Face (HTTPS, SHA-256 verificado) e nunca saem do dispositivo.",
+                text = "O Lens seleciona modelos locais conforme a cena. Pesos opcionais são instalados separadamente; a fotografia nunca precisa ser enviada a um servidor.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
