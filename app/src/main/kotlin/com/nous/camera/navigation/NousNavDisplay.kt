@@ -1,7 +1,6 @@
 package com.nous.camera.navigation
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -39,6 +38,9 @@ import com.nous.camera.feature.tests.PhotoTestSessionScreen
 import com.nous.camera.feature.tests.TestScenario
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
+import com.nous.camera.feature.reveal.RevealUiState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
@@ -230,24 +232,45 @@ fun NousNavDisplay(
                             testAttempt = key.testAttempt,
                         ),
                     )
-                    RevealScreen(
-                        viewModel = revealViewModel,
-                        onBack = {
-                            if (backStack.size > 1) {
-                                backStack.removeLastOrNull()
+                    if (key.testScenario != null) {
+                        val testState by revealViewModel.uiState.collectAsStateWithLifecycle()
+                        Column(Modifier.fillMaxSize()) {
+                            Text(
+                                if (testState is RevealUiState.Loaded) "Amostra registrada automaticamente a 100%."
+                                else "Amostra de teste · original preservado; aguarde a revelação.",
+                                modifier = Modifier.padding(horizontal = MaterialTheme.spacing.s4),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            TextButton(onClick = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() }) {
+                                Text(if (testState is RevealUiState.Loaded) "Continuar sessão de testes" else "Voltar e retomar depois")
                             }
-                        },
-                        onOpenRoll = {
-                            if (backStack.lastOrNull() !is NousRoute.RollRoute) {
-                                backStack.add(NousRoute.RollRoute)
-                            }
-                        },
-                        onOpenModelSettings = {
-                            if (backStack.lastOrNull() !is NousRoute.SettingsRoute) {
-                                backStack.add(NousRoute.SettingsRoute)
-                            }
-                        },
-                    )
+                            RevealScreen(
+                                viewModel = revealViewModel,
+                                onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
+                                onOpenRoll = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    } else {
+                        RevealScreen(
+                            viewModel = revealViewModel,
+                            onBack = {
+                                if (backStack.size > 1) {
+                                    backStack.removeLastOrNull()
+                                }
+                            },
+                            onOpenRoll = {
+                                if (backStack.lastOrNull() !is NousRoute.RollRoute) {
+                                    backStack.add(NousRoute.RollRoute)
+                                }
+                            },
+                            onOpenModelSettings = {
+                                if (backStack.lastOrNull() !is NousRoute.SettingsRoute) {
+                                    backStack.add(NousRoute.SettingsRoute)
+                                }
+                            },
+                        )
+                    }
                 }
 
                 entry<NousRoute.RollRoute> {
