@@ -58,11 +58,15 @@ internal object DeviceDiagnosticProbes {
                 JSONObject().put("executor", r.activeAccelerator).put("inference_ms", r.inferenceDurationMs)
                     .put("status", if (r.activeAccelerator.contains("LiteRT", true)) "neural_output" else "analytical_fallback")
             })
+            container.zeroDceRunner.invalidateLoadedModel()
+            results.put("pss_after_zero_dce_release_kb", Debug.getPss())
             results.put("adaptive_photo_net", measure {
                 val r = container.adaptivePhotoNetRunner.estimateRecipeWithTrace(bitmap, false)
                 JSONObject().put("status", r.status).put("inference_ms", r.durationMs)
                     .put("recipe_present", r.recipe != null)
             })
+            container.adaptivePhotoNetRunner.invalidateLoadedModel()
+            results.put("pss_after_adaptive_release_kb", Debug.getPss())
             results.put("hvi_cidnet", measure {
                 if (!container.onnxNightEnhancerRunner.isAvailable()) JSONObject().put("status", "unavailable")
                 else {
@@ -71,15 +75,27 @@ internal object DeviceDiagnosticProbes {
                     finally { if (r != null && r !== bitmap && !r.isRecycled) r.recycle() }
                 }
             })
+            container.onnxNightEnhancerRunner.invalidateLoadedModel()
+            results.put("pss_after_hvi_release_kb", Debug.getPss())
             results.put("subject_segmenter", measure {
                 val r = container.subjectSegmenter.segmentSubject(pixels, side, side, emptyList())
                 JSONObject().put("status", if (r == null) "no_mask_on_synthetic_input" else "mask_returned")
                     .put("coverage", r?.coverageRatio?.toDouble() ?: JSONObject.NULL)
                     .put("note", "Mask output does not prove neural inference or segmentation accuracy.")
             })
+            container.subjectSegmenter.releaseSession()
+            results.put("pss_after_segmenter_release_kb", Debug.getPss())
             results.put("status", "completed")
             results
-        } finally { bitmap.recycle() }
+        } finally {
+            bitmap.recycle()
+            withContext(kotlinx.coroutines.NonCancellable) {
+                container.zeroDceRunner.invalidateLoadedModel()
+                container.adaptivePhotoNetRunner.invalidateLoadedModel()
+                container.onnxNightEnhancerRunner.invalidateLoadedModel()
+                container.subjectSegmenter.releaseSession()
+            }
+        }
     }
 
     private suspend fun measure(block: suspend () -> JSONObject): JSONArray {
