@@ -19,6 +19,7 @@ object ProcessingLogFormatter {
         appendLine("image=${diagnosis.width}x${diagnosis.height}")
         appendLine("scene=${diagnosis.sceneProfile}")
         appendLine("portrait=${diagnosis.hasPortrait}; faces=${diagnosis.faces.size}; night=${diagnosis.isNightScene}")
+        appendLine("face_detector.status=${diagnosis.faceDetectionStatus.name.lowercase(Locale.ROOT)}")
         appendLine("analysis_ms=${diagnosis.analysisDurationMs}")
         appendLine("analysis.mean_luminance=${diagnosis.meanLuminance.fmt()}")
         appendLine("analysis.shadow_clip=${diagnosis.shadowClipRatio.fmt()}")
