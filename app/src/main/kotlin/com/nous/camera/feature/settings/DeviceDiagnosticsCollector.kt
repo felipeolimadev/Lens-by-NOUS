@@ -35,7 +35,8 @@ internal object DeviceDiagnosticsCollector {
         history: () -> JSONArray = { JSONArray() },
     ): String = withContext(Dispatchers.IO) {
         val root = JSONObject()
-        root.put("schema_version", 1)
+        root.put("schema_version", 2)
+        root.put("pipeline_revision", "auto-poco-p0-memory-v1")
         root.put("app_version", BuildConfig.VERSION_NAME)
         root.put("app_version_code", BuildConfig.VERSION_CODE)
         root.put("device", JSONObject().apply {
@@ -99,7 +100,9 @@ internal object DeviceDiagnosticsCollector {
             put("accelerator", telemetry.activeAccelerator ?: JSONObject.NULL)
             put("processing_ms", telemetry.lastProcessingMs ?: JSONObject.NULL)
         })
-        root.put("recent_reveals", history())
+        val recent = history()
+        root.put("recent_reveals", recent)
+        root.put("recent_reveals_status", if (recent.length() == 0) "no_recorded_reveals" else "available")
         root.put("benchmarks", if (benchmark == null) JSONObject().put("status", "not_requested")
             else suspendAttempt { benchmark() })
         root.put("resources_after", resources(context))
