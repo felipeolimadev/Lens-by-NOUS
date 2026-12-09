@@ -13,17 +13,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      build_sha: ${{ steps.pin.outputs.build_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Resolve and commit exact published dependency
+        id: pin
+        env:
+          NOUS_PACKAGES_USER: ${{ github.repository_owner }}
+          NOUS_PACKAGES_TOKEN: ${{ secrets.NOUS_PACKAGES_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" || { echo '::error::main has advanced; run latest workflow'; exit 1; }
+          for i in 1 2 3 4 5; do
+            if python3 tools/sync_design_system.py --write; then break; fi
+            if [ "$i" = 5 ]; then exit 1; fi
+            sleep 30
+          done
+          git add gradle/nous-design-system.lock.json
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Sync published NOUS Design System'
+            git push origin HEAD:refs/heads/main
+          fi
+          build_sha="$(git rev-parse HEAD)"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$build_sha"
+          echo "build_sha=$build_sha" >> "$GITHUB_OUTPUT"
   build:
     if: github.ref == 'refs/heads/main'
+    needs: sync
     name: Build verified Lens debug APK
     runs-on: [self-hosted, linux, android-vm]
     timeout-minutes: 45
     env:
+      BUILD_SHA: ${{ needs.sync.outputs.build_sha }}
       ANDROID_HOME: /opt/android-sdk
       ANDROID_SDK_ROOT: /opt/android-sdk
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.sync.outputs.build_sha }}
           persist-credentials: false
           lfs: true
       - name: Check build host
@@ -34,7 +72,7 @@ jobs:
           test -d "$ANDROID_HOME"
           test -d "$ANDROID_HOME/cmake/3.22.1"
           test -f "$ANDROID_HOME/platforms/android-37/android.jar" || test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$BUILD_SHA"
           command -v python3
       - name: Verify published Design System and committed pin
         env:
@@ -65,7 +103,7 @@ jobs:
           out="$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           cp app/build/outputs/apk/debug/app-debug.apk "$out/Lens-debug.apk"
           cp gradle/nous-design-system.lock.json "$out/design-system.json"
-          printf '%s\n' "$GITHUB_SHA" > "$out/commit.txt"
+          printf '%s\n' "$BUILD_SHA" > "$out/commit.txt"
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
           test -n "$apksigner"
           "$apksigner" verify --verbose --print-certs "$out/Lens-debug.apk" > "$out/signing.txt"
@@ -73,7 +111,7 @@ jobs:
       - name: Upload verified APK
         uses: actions/upload-artifact@v4
         with:
-          name: lens-debug-${{ github.sha }}
+          name: lens-debug-${{ needs.sync.outputs.build_sha }}
           path: ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: error
           retention-days: 90
