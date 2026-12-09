@@ -201,7 +201,9 @@ fun NousNavDisplay(
                         CameraScreen(
                             viewModel = cameraViewModel,
                             rawCapturePayloadStore = appContainer.rawCapturePayloadStore,
-                            onJpegPersisted = { appContainer.photoTestSession.markCaptured(scenario, key.attempt) },
+                            onJpegPersisted = { cameraId, rotation, lens, rawEligible ->
+                                appContainer.photoTestSession.markCaptured(scenario, key.attempt, cameraId, rotation, lens, rawEligible)
+                            },
                             onPhotoReadyForReveal = { uri, imported ->
                                 if (backStack.lastOrNull() == key) {
                                     if (imported) Toast.makeText(context, "Use a câmera para este teste.", Toast.LENGTH_SHORT).show()
