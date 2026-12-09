@@ -100,6 +100,7 @@ internal class DeviceDiagnosticHistory(context: Context) {
             for (i in 0 until minOf(previous.length(), 11)) updated.put(previous.getJSONObject(i))
             prefs.edit().putString("runs", updated.toString()).apply()
         }
+        row
     }
     fun snapshot(): JSONArray = runCatching { JSONArray(prefs.getString("runs", "[]") ?: "[]") }
         .getOrElse { JSONArray() }
