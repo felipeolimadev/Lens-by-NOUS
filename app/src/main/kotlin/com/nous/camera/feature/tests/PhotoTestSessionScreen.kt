@@ -1,6 +1,5 @@
 package com.nous.camera.feature.tests
 
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +7,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -49,6 +54,7 @@ fun PhotoTestSessionScreen(
     var snapshot by remember { mutableStateOf(store.snapshot()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var preview by remember { mutableStateOf<TestScenario?>(null) }
     var retake by remember { mutableStateOf<TestScenario?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     var confirmExport by remember { mutableStateOf(false) }
@@ -121,6 +127,9 @@ fun PhotoTestSessionScreen(
                             item.completed -> "Concluído · armazenado no aparelho"
                             else -> "Pendente"
                         }, style = MaterialTheme.typography.labelMedium)
+                        if (item.completed) {
+                            TextButton(onClick = { preview = item.scenario }, enabled = !busy) { Text("Ver amostra salva") }
+                        }
                         if (item.pending && item.attempt != null) {
                             Button(onClick = { onResumeCapture(item.scenario, item.attempt) }, enabled = !busy,
                                 modifier = Modifier.fillMaxWidth()) { Text("Retomar revelação") }
@@ -145,6 +154,19 @@ fun PhotoTestSessionScreen(
                 TextButton(onClick = { confirmReset = true }, enabled = !busy) { Text("Limpar sessão de testes") }
             }
         }
+    }
+    preview?.let { scenario ->
+        AlertDialog(onDismissRequest = { preview = null }, title = { Text(scenario.title) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(spacing.s2)) {
+                    Text("Original")
+                    AsyncImage(model = store.completedImage(scenario, false), contentDescription = "Foto original",
+                        modifier = Modifier.fillMaxWidth().height(180.dp), contentScale = ContentScale.Fit)
+                    Text("Resultado automático")
+                    AsyncImage(model = store.completedImage(scenario, true), contentDescription = "Foto processada",
+                        modifier = Modifier.fillMaxWidth().height(180.dp), contentScale = ContentScale.Fit)
+                }
+            }, confirmButton = { TextButton(onClick = { preview = null }) { Text("Fechar") } })
     }
     retake?.let { scenario ->
         AlertDialog(onDismissRequest = { retake = null }, title = { Text("Refazer ${scenario.title}?") },
