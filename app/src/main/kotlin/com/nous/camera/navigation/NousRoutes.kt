@@ -16,7 +16,15 @@ sealed interface NousRoute : NavKey {
     data class RevealRoute(
         val imageUri: String,
         val isImported: Boolean,
+        val testScenario: String? = null,
+        val testAttempt: String? = null,
     ) : NousRoute
+
+    @Serializable
+    data object PhotoTestSessionRoute : NousRoute
+
+    @Serializable
+    data class PhotoTestCameraRoute(val scenario: String, val attempt: String) : NousRoute
 
     @Serializable
     data object RollRoute : NousRoute
