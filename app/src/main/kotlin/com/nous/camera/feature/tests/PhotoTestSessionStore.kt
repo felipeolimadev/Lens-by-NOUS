@@ -66,11 +66,21 @@ class PhotoTestSessionStore(context: Context) {
     }
 
     /** Called immediately after CameraX confirms the JPEG is saved, before optional RAW handoff. */
-    fun markCaptured(s: TestScenario, attempt: String) {
+    fun markCaptured(s: TestScenario, attempt: String, cameraId: String?, rotation: Int, lens: String, rawEligible: Boolean) {
         val dir = directory(s, attempt)
         check(File(dir, "original.jpg").length() > 0)
+        val captureContext = JSONObject()
+            .put("camera_id", cameraId ?: JSONObject.NULL)
+            .put("target_surface_rotation", rotation)
+            .put("target_rotation_degrees", when (rotation) { 1 -> 90; 2 -> 180; 3 -> 270; else -> 0 })
+            .put("lens_facing", lens)
+            .put("raw_scene_eligible", rawEligible)
+        writeText(File(dir, "capture-context.json"), captureContext.toString(2))
         writeText(File(dir, "captured"), "1")
     }
+
+    fun completedImage(s: TestScenario, processed: Boolean): File? =
+        attempts(s).firstOrNull(::isComplete)?.let { File(it, if (processed) "processed.jpg" else "original.jpg") }
 
     fun source(s: TestScenario, attempt: String): String = Uri.fromFile(File(directory(s, attempt), "original.jpg")).toString()
 
@@ -100,6 +110,8 @@ class PhotoTestSessionStore(context: Context) {
                         check(result.nativeEnhanced.compress(Bitmap.CompressFormat.JPEG, 95, out))
                     }
                     writeText(File(dir, "processing-log.txt"), result.processingLog + "\ntest.scenario=${s.id}\nui.final_intensity_percent=100\n")
+                    val captureContext = File(dir, "capture-context.json")
+                    if (captureContext.isFile) metadata.put("camera_capture_context", JSONObject(captureContext.readText()))
                     metadata.put("requested_scenario", s.id)
                     metadata.put("output_intensity_percent", 100)
                     metadata.put("test_output", "quality_gate_approved_auto_candidate_at_100_percent")
@@ -111,6 +123,7 @@ class PhotoTestSessionStore(context: Context) {
                     attempts(s).filter { it != dir }.forEach { it.deleteRecursively() }
                     diagnosticFile.delete()
                 }
+                Unit
             }
         }
 
