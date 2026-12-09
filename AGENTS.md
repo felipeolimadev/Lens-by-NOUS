@@ -88,12 +88,11 @@ Sempre que criar ou alterar qualquer `@Composable`:
 2. Renderize e inspecione visualmente usando o MCP **`compose-preview-mcp`** (`find_previews_for_file` + `render_preview` com `observe="png"` e árvore semântica) ou via terminal com a CLI **`android preview`** (`$env:ANDROID_HOME="C:\Users\Felipe CPD\AppData\Local\Android\Sdk"`).
 3. Corrija cortes de texto, falta de contraste, sobreposição de insets ou alvos `<48dp` antes de dar a tarefa por concluída. Nunca fabrique ou simule previews Android usando HTML/SVG para fingir que renderizou Compose.
 
-### Fluxo Oficial de Build de APK (`android-vm`)
-- Builds Gradle completos de APK não devem sobrecarregar a máquina local Windows; utilize a VM builder remota persistente **`android-vm`** (`vm-93c53f600404472aafb0f697fa844340`), equipada com JDK 17 e Android SDK (`compileSdk = 37`) em `/opt/android-sdk`:
-  1. Sincronize o código até o commit exato no clone remoto (`~/workspaces/NOUS-Camera`), execute `source ~/.bashrc` e confira `git rev-parse HEAD`.
-  2. Rode `bash ./gradlew --no-daemon assembleDebug` reutilizando o cache Gradle da VM.
-  3. Baixe `app/build/outputs/apk/debug/app-debug.apk` com `npx freestyle@latest vm fs read` e valide o hash SHA-256 remoto vs local.
-  4. Verifique `adb devices` localmente; se o Poco X8 Pro (ou outro aparelho compatível) estiver conectado, instale com `adb install -r .\app-debug.apk`. Nunca desinstale o aplicativo existente sem autorização explícita do usuário para não apagar fotos/dados locais.
+### Fluxo Oficial de Build de APK (GitHub Actions)
+- Por orientação do proprietário, o workflow Android APK em `.github/workflows/android-apk.yml` utiliza runners hospedados pelo GitHub (`ubuntu-latest`), sem depender da VM privada.
+- A cada push na main, sincronize e registre a versão publicada do Design System, compile o SHA exato com SDK Android 37, execute testes e valide assinatura e SHA-256. Use o artefato privado do workflow para entrega.
+- Preserve a chave de assinatura existente; nunca desinstale o app ou limpe seus dados sem autorização. A VM android-vm é opcional para validação local, não um requisito da CI.
+
 
 ---
 
@@ -183,18 +182,18 @@ The primary objective is to minimize the total tokens required to complete a tas
 
 
 ## Fluxo Git do Lens
-- Por orientação explícita do proprietário, realizar as alterações do Lens diretamente na branch `main`, sem criar branches de trabalho por padrão. Preservar alterações existentes; nunca usar force-push ou publicar releases sem autorização. O fluxo oficial de build em `android-vm` permanece obrigatório.
+- Por orientação explícita do proprietário, realizar as alterações do Lens diretamente na branch `main`, sem criar branches de trabalho por padrão. Preservar alterações existentes; nunca usar force-push ou publicar releases sem autorização. O fluxo oficial de build usa runners hospedados pelo GitHub.
 - Para diagnóstico em aparelho real, consultar `docs/device-diagnostics-lab.md` e solicitar o relatório JSON do Laboratório de diagnóstico antes de calibrar os próximos estágios de fotografia computacional.
 
 ## NOUS Design System — Remote Dependency and Mandatory Pre-Build Synchronization
 
-This owner-authorized policy supersedes conflicting legacy design-system dependency and build instructions in this file. Preserve product-specific behavior, approved layouts, signing and existing build-host requirements.
+This owner-authorized policy supersedes conflicting legacy design-system dependency and build instructions in this file. Preserve product-specific behavior, approved layouts and signing; GitHub-hosted runners are the default build host.
 
 - Canonical source: https://github.com/felipeolimadev/Design-System-NOUS (main). Read its DESIGN, COMPONENTS, INTEGRATION, COMPONENT-CONTRIBUTION and CONSUMER-AGENTS documentation before UI work.
 - The only authorized compiled shared Design System dependency is `com.felipeserver.nous:designsystem` from the private Maven registry `https://maven.pkg.github.com/felipeolimadev/Design-System-NOUS`. Pin an exact published version in the version catalog or equivalent. Never use a local checkout, composite build, includeBuild substitution, mavenLocal, vendored sources, local AAR/JAR or dynamic version for this artifact.
 - Before EVERY APK-producing build (debug, release, flavors, test APKs, Android Studio, CLI, VM and CI), authenticate to GitHub, check the current upstream main SHA and its successful publication workflow, inspect authenticated Maven metadata, select the published artifact corresponding to that SHA (development versions use base-dev.run.attempt), update the pinned version BEFORE Gradle configuration, and build with --refresh-dependencies. Verify the resolved version. Do not select versions lexicographically or assume publication succeeded. Stable release builds require the approved stable version and an explicit release-policy decision if it differs from main.
 - If publication is pending, retry with a bounded timeout; if failed, investigate and correct when authorized. If the package or credentials are unavailable, block the APK build with a clear diagnostic. No offline or stale-cache fallback. Do not report a successful build without evidence.
 - Use global Gradle properties gpr.user/gpr.key or GITHUB_ACTOR/GITHUB_TOKEN with authorized package and repository read access. Never commit or print secrets. Verify cross-repository CI permissions; use an authorized classic PAT with read:packages where needed.
-- On the next implementation/build task, audit and migrate existing Gradle wiring, implement a reusable pre-build synchronization script and fail-closed Gradle/CI guard, and test success and failure paths. Preserve existing VM build and signing rules; synchronize and commit the exact dependency pin before transferring the intended SHA to the build host. Do not claim enforcement is implemented until verified.
+- On the next implementation/build task, audit and migrate existing Gradle wiring, implement a reusable pre-build synchronization script and fail-closed Gradle/CI guard, and test success and failure paths. Preserve GitHub-hosted build and signing rules; synchronize and commit the exact dependency pin before transferring the intended SHA to the build host. Do not claim enforcement is implemented until verified.
 - Use shared public components and tokens; keep app-specific logic local. For missing reusable components, delegate to the central Design System repository, follow contribution and visual approval rules, test, push approved changes to main, verify publication, then synchronize the consumer. Never fork shared UI locally.
 - Report the resolved package version, upstream SHA, build/test evidence and blockers. Apply this policy to all agents and subagents.
