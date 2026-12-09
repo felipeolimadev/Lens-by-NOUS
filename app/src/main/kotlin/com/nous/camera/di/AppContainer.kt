@@ -1,6 +1,7 @@
 package com.nous.camera.di
 
 import android.content.Context
+import kotlinx.coroutines.flow.first
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -258,12 +259,19 @@ class AppContainer(context: Context) {
         resolveRealDeviceModel()
     }
 
-    fun cameraViewModelFactory(): ViewModelProvider.Factory = singleFactory {
+    val photoTestSession by lazy { com.nous.camera.feature.tests.PhotoTestSessionStore(appContext) }
+
+    fun cameraViewModelFactory(
+        testScenario: String? = null,
+        testAttempt: String? = null,
+    ): ViewModelProvider.Factory = singleFactory {
         CameraViewModel(
             imageAnalyzer = imageAnalyzer,
             photoRepository = photoRepository,
             preferencesRepository = preferencesRepository,
-            createTempCaptureFile = mediaStorePhotoSaver::createTempCaptureFile,
+            createTempCaptureFile = if (testScenario != null && testAttempt != null) ({
+                photoTestSession.captureFile(com.nous.camera.feature.tests.TestScenario.fromId(testScenario), testAttempt)
+            }) else mediaStorePhotoSaver::createTempCaptureFile,
         )
     }
 
@@ -272,6 +280,8 @@ class AppContainer(context: Context) {
     fun revealViewModelFactory(
         sourceUriString: String,
         isImported: Boolean,
+        testScenario: String? = null,
+        testAttempt: String? = null,
     ): ViewModelProvider.Factory = singleFactory {
         RevealViewModel(
             sourceUriString = sourceUriString,
@@ -284,6 +294,10 @@ class AppContainer(context: Context) {
             preferencesRepository = preferencesRepository,
             diagnosticExporter = processingDiagnosticExporter,
             recordDiagnostic = { uri, imported, result, raw -> diagnosticHistory.record(uri, imported, result, raw) },
+            persistTestResult = if (testScenario != null && testAttempt != null) ({ uri, result, raw ->
+                val metadata = diagnosticHistory.record(uri, false, result, raw)
+                photoTestSession.complete(com.nous.camera.feature.tests.TestScenario.fromId(testScenario), testAttempt, result, metadata)
+            }) else null,
         )
     }
 
@@ -292,6 +306,16 @@ class AppContainer(context: Context) {
             photoRepository = photoRepository,
         )
     }
+
+    suspend fun collectPhotoTestDiagnostics(): String =
+        com.nous.camera.feature.settings.DeviceDiagnosticsCollector.collect(
+            appContext,
+            modelDownloadRepository.modelsState.value,
+            preferencesRepository.preferences.first().hardwareTelemetry,
+            extensionProbe = { com.nous.camera.feature.settings.DeviceDiagnosticProbes.extensions(appContext) },
+            benchmark = { com.nous.camera.feature.settings.DeviceDiagnosticProbes.benchmark(this@AppContainer) },
+            history = { diagnosticHistory.snapshot() },
+        )
 
     fun settingsViewModelFactory(): ViewModelProvider.Factory = singleFactory {
         SettingsViewModel(
