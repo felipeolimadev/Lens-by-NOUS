@@ -283,7 +283,7 @@ class AppContainer(context: Context) {
             photoRepository = photoRepository,
             preferencesRepository = preferencesRepository,
             diagnosticExporter = processingDiagnosticExporter,
-            recordDiagnostic = { uri, imported, result -> diagnosticHistory.record(uri, imported, result) },
+            recordDiagnostic = { uri, imported, result, raw -> diagnosticHistory.record(uri, imported, result, raw) },
         )
     }
 
