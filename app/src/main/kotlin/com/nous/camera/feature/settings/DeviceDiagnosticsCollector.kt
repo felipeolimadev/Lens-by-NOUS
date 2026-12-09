@@ -34,6 +34,7 @@ internal object DeviceDiagnosticsCollector {
         telemetry: HardwareTelemetry,
         extensionProbe: suspend () -> JSONObject,
         benchmark: (suspend () -> JSONObject)?,
+        history: () -> JSONArray = { JSONArray() },
     ): String = withContext(Dispatchers.IO) {
         val root = JSONObject()
         root.put("schema_version", 1)
@@ -100,6 +101,7 @@ internal object DeviceDiagnosticsCollector {
             put("accelerator", telemetry.activeAccelerator ?: JSONObject.NULL)
             put("processing_ms", telemetry.lastProcessingMs ?: JSONObject.NULL)
         })
+        root.put("recent_reveals", history())
         root.put("benchmarks", if (benchmark == null) JSONObject().put("status", "not_requested")
             else suspendAttempt { benchmark() })
         root.put("resources_after", resources(context))
