@@ -28,7 +28,7 @@ object ProcessingLogFormatter {
         appendLine("analysis.noise=${diagnosis.noiseEstimate.fmt()}")
         appendLine("model.adaptive_photo_net.status=${diagnosis.adaptivePhotoNetStatus}")
         appendLine("model.adaptive_photo_net.duration_ms=${diagnosis.adaptivePhotoNetDurationMs}")
-        diagnosis.adaptivePhotoNetFailure?.let { appendLine("model.adaptive_photo_net.failure=$it") }
+        diagnosis.adaptivePhotoNetFailure?.let { appendLine("model.adaptive_photo_net.failure=recorded") }
         diagnosis.adaptivePhotoRecipe?.let { recipe ->
             appendLine("model.adaptive_photo_net.style_id=${recipe.styleId}")
             appendLine("model.adaptive_photo_net.parameters=${recipe.parameters.joinToString(",") { it.fmt() }}")
@@ -69,7 +69,7 @@ object ProcessingLogFormatter {
     private fun Float.fmt(): String = String.format(Locale.US, "%.5f", this)
 
     private val MODEL_LABELS = mapOf(
-        OperationType.EXPOSURE_AND_CCM_RECOVERY to "IAT Exposure",
+        OperationType.EXPOSURE_AND_CCM_RECOVERY to "Zero-DCE",
         OperationType.ADAPTIVE_PHOTO_RETOUCH to "AdaptivePhotoNet",
         OperationType.MASKED_3D_LUT_GRADING to "Adaptive 3D LUT",
         OperationType.GENERATIVE_TEXTURE_SYNTHESIS to "Texture Synthesis",
