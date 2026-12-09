@@ -49,6 +49,7 @@ class LiteRtSubjectSegmenter(
         width: Int,
         height: Int,
         faces: List<FaceRegion>,
+        allowNeural: Boolean = true,
     ): SubjectMask? {
         if (width <= 0 || height <= 0 || proxyArgb.size < width * height) {
             return null
@@ -62,13 +63,16 @@ class LiteRtSubjectSegmenter(
                 return@withContext null
             }
 
+            if (!allowNeural) {
+                return@withContext if (faces.isNotEmpty()) buildGeometricPortraitMask(proxyArgb, width, height, faces) else null
+            }
             ensureInitializedOnSingleThread()
 
             if (compiledModel != null) {
                 val inferenceOutcome = runCatching {
                     runLiteRtInference(proxyArgb, width, height)
                 }
-                if (inferenceOutcome.isSuccess) {
+                if (inferenceOutcome.isSuccess && inferenceOutcome.getOrNull() != null) {
                     return@withContext inferenceOutcome.getOrNull()
                 }
                 val failure = inferenceOutcome.exceptionOrNull()
@@ -82,6 +86,16 @@ class LiteRtSubjectSegmenter(
             } else {
                 null
             }
+        }
+    }
+
+    suspend fun releaseSession() = withContext(liteRtDispatcher) {
+        if (!closed.get()) {
+            closeLiteRtHandles()
+            runCatching { environment?.close() }
+            environment = null
+            initialized = false
+            loadedModelPath = null
         }
     }
 
