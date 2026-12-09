@@ -43,6 +43,7 @@ class RevealViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val diagnosticExporter: ProcessingDiagnosticExporter,
     private val recordDiagnostic: suspend (Uri, Boolean, com.nous.camera.core.model.EnhancementResult, RawBurstCaptureController.RawCapturePayload?) -> Unit = { _, _, _, _ -> },
+    private val persistTestResult: (suspend (Uri, com.nous.camera.core.model.EnhancementResult, RawBurstCaptureController.RawCapturePayload?) -> Unit)? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<RevealUiState>(
@@ -317,8 +318,10 @@ class RevealViewModel(
                     )
                 }
 
+                // A guided sample is only complete when its durable artifacts have been committed.
+                persistTestResult?.invoke(Uri.parse(sourceUriString), result, rawCapturePayload)
                 try {
-                    recordDiagnostic(Uri.parse(sourceUriString), isImported, result, rawCapturePayload)
+                    if (persistTestResult == null) recordDiagnostic(Uri.parse(sourceUriString), isImported, result, rawCapturePayload)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -327,7 +330,7 @@ class RevealViewModel(
 
                 _uiState.value = RevealUiState.Loaded(
                     result = result,
-                    intensityPercent = prefs.defaultIntensity.percent.coerceIn(0, 100),
+                    intensityPercent = if (persistTestResult != null) 100 else prefs.defaultIntensity.percent.coerceIn(0, 100),
                     rawCapturePayload = rawCapturePayload,
                 )
             } catch (cancelled: CancellationException) {
