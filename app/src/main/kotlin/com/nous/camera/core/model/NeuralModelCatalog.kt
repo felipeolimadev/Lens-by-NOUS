@@ -133,7 +133,7 @@ object NousModelCatalog {
             sha256 = "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04",
             sizeBytes = 49_642_442L,
             roleSummary = "Depth Anything V2 Small ONNX Apache-2.0, tensores float32, saída ampliada pelo runner a 384x384.",
-            isEssential = true,
+            isEssential = false,
             bundledOnly = true,
             format = NeuralModelFormat.ONNX,
         ),
