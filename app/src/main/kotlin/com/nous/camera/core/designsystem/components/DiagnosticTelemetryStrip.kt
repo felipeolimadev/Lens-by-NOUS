@@ -62,7 +62,10 @@ fun DiagnosticTelemetryStrip(
     val headlineText = if (plan.isAlreadyBalanced) {
         "Luz e cores originais equilibradas. Nenhum ajuste aplicado."
     } else {
-        plan.summaryLabel
+        if (qualityReport == null) plan.summaryLabel else {
+            val count = plan.operations.count { op -> qualityReport.operationOutcomes[op.type]?.let { it == "executed" || it.startsWith("fallback:") } == true }
+            "${plan.sceneProfile.displayLabel}: $count de ${plan.operations.size} etapas executadas"
+        }
     }
 
     Surface(
@@ -144,7 +147,7 @@ fun DiagnosticTelemetryStrip(
                             ),
                         ) {
                             Text(
-                                text = operation.type.displayTitle,
+                                text = "${operation.type.displayTitle}: ${qualityReport?.operationOutcomes?.get(operation.type) ?: "planejada"}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(
@@ -189,7 +192,7 @@ private fun ExpandedDiagnosticContent(
         if (plan.operations.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(spacing.s1)) {
                 Text(
-                    text = "Etapas aplicadas",
+                    text = "Resultado das etapas planejadas",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -211,7 +214,7 @@ private fun ExpandedDiagnosticContent(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = op.rationale,
+                                text = "${qualityReport?.operationOutcomes?.get(op.type) ?: "planejada"}: ${op.rationale}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
