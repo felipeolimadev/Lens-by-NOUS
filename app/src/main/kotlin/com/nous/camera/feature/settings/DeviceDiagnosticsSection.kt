@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -39,12 +40,12 @@ internal fun DeviceDiagnosticsSection(viewModel: SettingsViewModel) {
     val scope = rememberCoroutineScope()
     val spacing = MaterialTheme.spacing
     var exportMessage by remember { mutableStateOf<String?>(null) }
-    var pendingExport by remember { mutableStateOf<String?>(null) }
+    var pendingExport by rememberSaveable { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val report = pendingExport
-        pendingExport = null
+        val report = viewModel.diagnostics.value.report
+        pendingExport = false
         if (uri != null && report != null) {
             exporting = true
             scope.launch {
@@ -74,12 +75,12 @@ internal fun DeviceDiagnosticsSection(viewModel: SettingsViewModel) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Button(onClick = { exportMessage = null; viewModel.runDiagnostics(true) },
-            enabled = !state.running && !exporting && pendingExport == null,
+            enabled = !state.running && !exporting && !pendingExport,
             modifier = Modifier.fillMaxWidth()) {
             Text("Executar diagnóstico completo")
         }
         OutlinedButton(onClick = { exportMessage = null; viewModel.runDiagnostics(false) },
-            enabled = !state.running && !exporting && pendingExport == null,
+            enabled = !state.running && !exporting && !pendingExport,
             modifier = Modifier.fillMaxWidth()) {
             Text("Somente inventário do dispositivo")
         }
@@ -96,10 +97,10 @@ internal fun DeviceDiagnosticsSection(viewModel: SettingsViewModel) {
             Text("Relatório pronto · ${report.toByteArray(Charsets.UTF_8).size / 1024} KB",
                 style = MaterialTheme.typography.titleSmall)
             Button(onClick = {
-                pendingExport = report
+                pendingExport = true
                 try { saveLauncher.launch("Lens_Device_Diagnostics.json") }
-                catch (_: Exception) { pendingExport = null; exportMessage = "Seletor de arquivos indisponível." }
-            }, enabled = !state.running && !exporting && pendingExport == null,
+                catch (_: Exception) { pendingExport = false; exportMessage = "Seletor de arquivos indisponível." }
+            }, enabled = !state.running && !exporting && !pendingExport,
                 modifier = Modifier.fillMaxWidth()) { Text("Salvar relatório JSON") }
             OutlinedButton(onClick = {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -108,7 +109,7 @@ internal fun DeviceDiagnosticsSection(viewModel: SettingsViewModel) {
             }, modifier = Modifier.fillMaxWidth()) { Text("Copiar relatório") }
         }
         exportMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        TextButton(onClick = { confirmClear = true }, enabled = !state.running && !exporting && pendingExport == null) {
+        TextButton(onClick = { confirmClear = true }, enabled = !state.running && !exporting && !pendingExport) {
             Text("Limpar histórico de diagnóstico")
         }
     }
