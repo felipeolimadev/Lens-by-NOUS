@@ -8,13 +8,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 
 /** Bounded local history of successful reveals; never stores pictures, URIs or raw EXIF strings. */
 internal class DeviceDiagnosticHistory(context: Context) {
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("lens_diagnostic_history_v1", Context.MODE_PRIVATE)
-    suspend fun record(source: Uri, imported: Boolean, result: EnhancementResult) = withContext(Dispatchers.IO) {
+    suspend fun record(source: Uri, imported: Boolean, result: EnhancementResult,
+        raw: com.nous.camera.engine.raw.RawBurstCaptureController.RawCapturePayload? = null,
+    ) = withContext(Dispatchers.IO) {
         val d = result.diagnosis
         val q = result.qualityReport
         val row = JSONObject().apply {
@@ -45,6 +46,37 @@ internal class DeviceDiagnosticHistory(context: Context) {
                     put("strength", op.strength.toDouble())
                     put("outcome", q.operationOutcomes[op.type] ?: "not_reported")
                 }) }
+            })
+            put("raw_capture", JSONObject().apply {
+                put("payload_present", raw != null)
+                if (raw != null) {
+                    put("camera_id", raw.cameraId)
+                    put("frame_count", raw.frames.size)
+                    put("retained_bytes", raw.retainedBytes)
+                    put("jpeg_exif_orientation", raw.jpegExifOrientation)
+                    put("sensor_orientation_degrees", raw.sensorOrientationDegrees)
+                    raw.jpegCaptureMetadata?.let {
+                        put("jpeg_iso", it.sensitivityIso); put("jpeg_exposure_ns", it.exposureTimeNs)
+                        put("flash_fired", it.flashFired)
+                    }
+                    put("frames", JSONArray().apply {
+                        raw.frames.take(12).forEach { frame ->
+                            val m = frame.metadata
+                            put(JSONObject().apply {
+                                put("width", frame.width); put("height", frame.height)
+                                put("row_stride", frame.rowStride); put("pixel_stride", frame.pixelStride)
+                                put("iso", m.sensitivityIso); put("exposure_ns", m.exposureTimeNs)
+                                if (m.integratedAngularMotionRadians.isFinite()) put("motion_rad", m.integratedAngularMotionRadians.toDouble())
+                                put("cfa", m.cfa); put("white_level", m.whiteLevel)
+                                put("black_levels", JSONArray(m.blackLevels.toList()))
+                                m.noiseProfile?.let { put("noise_profile", JSONArray(it.filter(Float::isFinite))) }
+                                m.colorCorrectionTransform?.let { put("ccm", JSONArray(it.filter(Float::isFinite))) }
+                                m.colorCorrectionGains?.let { put("awb_gains", JSONArray(it.filter(Float::isFinite))) }
+                                raw.jpegCaptureMetadata?.let { put("delta_from_jpeg_ns", m.timestampNs - it.sensorTimestampNs) }
+                            })
+                        }
+                    })
+                }
             })
             put("capture_exif", runCatching {
                 app.contentResolver.openInputStream(source)?.use { stream ->
