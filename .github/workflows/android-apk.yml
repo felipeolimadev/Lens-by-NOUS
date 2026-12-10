@@ -3,6 +3,9 @@ name: Android APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -25,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
       - name: Retrieve private package credentials from Bitwarden
         uses: bitwarden/sm-action@f1de238fc00c738c56140796018be9084c2b5d21 # v2
         with:
@@ -135,7 +138,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash ./gradlew --no-daemon --build-cache --no-configuration-cache --refresh-dependencies :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+          bash ./gradlew --profile --build-cache --no-configuration-cache :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
           mkdir -p "$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           out="$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           cp app/build/outputs/apk/debug/app-debug.apk "$out/Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk"
@@ -200,3 +203,12 @@ jobs:
         shell: bash
         run: |
           rm -rf -- "$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+      - name: Upload Gradle performance profile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-profile-${{ github.run_attempt }}
+          path: build/reports/profile/
+          if-no-files-found: ignore
+          retention-days: 7
