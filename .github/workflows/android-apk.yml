@@ -1,220 +1,32 @@
-name: Android APK
-
+name: NOUS Android APK
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-  workflow_dispatch:
   repository_dispatch:
     types: [nous-design-system-published]
-
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Build profile (full compiles instrumentation APK, no device run)
+        type: choice
+        options: [fast, validated, full, benchmark, probe]
+        default: fast
+      sync:
+        description: Update to latest verified Design System before building
+        type: boolean
+        default: false
 permissions:
-  contents: read
-
+  contents: write
+  packages: read
 concurrency:
-  group: android-apk-main
-  cancel-in-progress: true
-
+  group: nous-apk-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'automatic' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 jobs:
-  sync:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    outputs:
-      build_sha: ${{ steps.pin.outputs.build_sha }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 1
-      - name: Retrieve private package credentials from Bitwarden
-        uses: bitwarden/sm-action@f1de238fc00c738c56140796018be9084c2b5d21 # v2
-        with:
-          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
-          secrets: |
-            9300ad15-148f-474f-8c30-b51c00d62616 > NOUS_PACKAGES_USER
-            4807a9ae-8fec-4657-a718-b51c00d67c13 > NOUS_PACKAGES_TOKEN
-      - name: Resolve and commit exact published dependency
-        id: pin
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" || { echo '::error::main has advanced; run latest workflow'; exit 1; }
-          python3 tools/test_sync_design_system_auth.py
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            python3 tools/sync_design_system.py --verify-pinned
-          else
-            python3 tools/sync_design_system.py --write --wait-seconds 0
-            git add gradle/nous-design-system.lock.json
-            if ! git diff --cached --quiet; then
-              git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Sync published NOUS Design System'
-              git push origin HEAD:refs/heads/main
-            fi
-          fi
-          build_sha="$(git rev-parse HEAD)"
-          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$build_sha"
-          echo "build_sha=$build_sha" >> "$GITHUB_OUTPUT"
-  build:
-    if: github.ref == 'refs/heads/main'
-    needs: sync
-    permissions:
-      contents: write
-    name: Build verified Lens debug APK
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      BUILD_SHA: ${{ needs.sync.outputs.build_sha }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.sync.outputs.build_sha }}
-          persist-credentials: false
-          lfs: true
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-      - name: Install Android SDK components
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! test -f "$ANDROID_HOME/platforms/android-37/android.jar" && ! test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"; then
-            sdkmanager 'platforms;android-37' || true
-            if ! test -f "$ANDROID_HOME/platforms/android-37/android.jar" && ! test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"; then
-              sdkmanager 'platforms;android-37.0'
-            fi
-          fi
-          if ! test -x "$ANDROID_HOME/cmake/3.22.1/bin/cmake"; then
-            sdkmanager 'cmake;3.22.1'
-          fi
-          if ! test -f "$ANDROID_HOME/ndk/28.2.13676358/source.properties"; then
-            sdkmanager 'ndk;28.2.13676358'
-          fi
-          test -x "$ANDROID_HOME/cmake/3.22.1/bin/cmake"
-          test -f "$ANDROID_HOME/ndk/28.2.13676358/source.properties"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-disabled: false
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - name: Check build host
-        shell: bash
-        run: |
-          set -euo pipefail
-          java -version
-          test -d "$ANDROID_HOME"
-          test -d "$ANDROID_HOME/cmake/3.22.1"
-          test -f "$ANDROID_HOME/platforms/android-37/android.jar" || test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
-          test "$(git rev-parse HEAD)" = "$BUILD_SHA"
-          command -v python3
-      - name: Retrieve private package credentials from Bitwarden
-        uses: bitwarden/sm-action@f1de238fc00c738c56140796018be9084c2b5d21 # v2
-        with:
-          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
-          secrets: |
-            9300ad15-148f-474f-8c30-b51c00d62616 > NOUS_PACKAGES_USER
-            4807a9ae-8fec-4657-a718-b51c00d67c13 > NOUS_PACKAGES_TOKEN
-      - name: Verify published Design System and committed pin
-        run: python3 tools/sync_design_system.py --verify-pinned
-      - name: Retrieve NOUS signing secrets from Bitwarden
-        uses: bitwarden/sm-action@f1de238fc00c738c56140796018be9084c2b5d21 # v2
-        with:
-          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
-          secrets: |
-            7cf9150f-a199-46b0-a602-b51c00d50740 > NOUS_SIGNING_KEYSTORE_BASE64
-            264d5538-e35a-4f86-83db-b51c00d530e9 > NOUS_SIGNING_STORE_PASSWORD
-            6166bf5c-3e93-4597-8e9e-b51c00d553db > NOUS_SIGNING_KEY_ALIAS
-            f6a91f67-e8d2-42a2-a4db-b51c00d581cc > NOUS_SIGNING_KEY_PASSWORD
-            6fe0977c-29d7-4b51-a3db-b51c00d5b7fa > NOUS_SIGNING_SHA256
-            98af6278-4b21-4368-8cf3-b51c00d5caf4 > NOUS_SIGNING_SHA1
-      - name: Prepare and verify unified signing key
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 tools/nous_signing.py prepare "$RUNNER_TEMP/nous-signing"
-          echo "NOUS_SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/nous-signing/key.p12" >> "$GITHUB_ENV"
-          echo "NOUS_SIGNING_KEYSTORE_BASE64=" >> "$GITHUB_ENV"
-      - name: Build and run unit tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash ./gradlew --profile --build-cache --no-configuration-cache :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
-          mkdir -p "$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          out="$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          cp app/build/outputs/apk/debug/app-debug.apk "$out/Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk"
-          cp gradle/nous-design-system.lock.json "$out/design-system.json"
-          printf '%s\n' "$BUILD_SHA" > "$out/commit.txt"
-          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          test -n "$apksigner"
-          python3 tools/nous_signing.py verify "$out/Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk" "$apksigner"
-          "$apksigner" verify --verbose --print-certs "$out/Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk" > "$out/signing.txt"
-          (cd "$out" && sha256sum "Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk" > SHA256SUMS.txt)
-      - name: Collect full lint diagnostics on failure
-        if: failure()
-        shell: bash
-        run: |
-          report=app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
-          if [ -f "$report" ]; then
-            grep -A 4 -E ': Error:|^Lint found' "$report" || true
-          fi
-      - name: Upload lint and unit test reports on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: lens-validation-reports-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            app/build/reports/lint-results-debug.*
-            app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
-            app/build/test-results/testDebugUnitTest/*.xml
-          if-no-files-found: warn
-          retention-days: 14
-      - name: Remove temporary signing material
-        if: always()
-        shell: bash
-        run: |
-          rm -rf -- "$RUNNER_TEMP/nous-signing"
-          for name in NOUS_SIGNING_KEYSTORE_BASE64 NOUS_SIGNING_STORE_PASSWORD NOUS_SIGNING_KEY_PASSWORD NOUS_SIGNING_KEYSTORE_PATH NOUS_PACKAGES_TOKEN; do echo "$name=" >> "$GITHUB_ENV"; done
-      - name: Upload verified APK
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/Lens-debug-${{ github.run_number }}-${{ github.run_attempt }}.apk
-          archive: false
-          if-no-files-found: error
-          retention-days: 90
-      - name: Upload APK verification metadata
-        uses: actions/upload-artifact@v4
-        with:
-          name: lens-metadata-${{ needs.sync.outputs.build_sha }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/design-system.json
-            ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/commit.txt
-            ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/signing.txt
-            ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 90
-      - name: Publish verified APK prerelease
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          bash tools/publish-ci-apk.sh Lens "$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk"
-      - name: Remove staging files
-        if: always()
-        shell: bash
-        run: |
-          rm -rf -- "$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-
-      - name: Upload Gradle performance profile
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gradle-profile-${{ github.run_attempt }}
-          path: build/reports/profile/
-          if-no-files-found: ignore
-          retention-days: 7
+  pipeline:
+    uses: felipeolimadev/NOUS-Build-Infrastructure/.github/workflows/lens-pipeline.yml@5b63250c67c5a12927d1b64fec952a3e3d755262
+    with:
+      profile: ${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'fast' }}
+      sync: ${{ github.event_name == 'workflow_dispatch' && inputs.sync || false }}
+    secrets:
+      BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+      GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
