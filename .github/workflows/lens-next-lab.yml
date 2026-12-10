@@ -85,7 +85,7 @@ jobs:
           apk=next/build/outputs/apk/debug/next-debug.apk
           test -f "$apk"
           mkdir -p evidence
-          cp "$apk" "evidence/LensNext-Lab-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}.apk"
+          cp "$apk" "evidence/Lens-lens-next-raw-first.apk"
           cp gradle/nous-design-system.lock.json evidence/design-system.json
           git rev-parse HEAD > evidence/commit.txt
           apkanalyzer manifest application-id "$apk" | grep -Fx 'com.nous.camera.next'
@@ -115,7 +115,7 @@ jobs:
         id: apk
         uses: actions/upload-artifact@v7
         with:
-          path: evidence/LensNext-Lab-*.apk
+          path: evidence/Lens-lens-next-raw-first.apk
           archive: false
           if-no-files-found: error
           retention-days: 14
@@ -177,7 +177,7 @@ jobs:
           [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ "$BUILD_ATTEMPT" =~ ^[0-9]+$ ]]
           tag="lens-next-ci-$GITHUB_RUN_NUMBER-$BUILD_ATTEMPT"
-          filename="LensNext-Lab-$GITHUB_RUN_NUMBER-$BUILD_ATTEMPT.apk"
+          filename="Lens-lens-next-raw-first.apk"
           apk="$RUNNER_TEMP/next-apk/$filename"
           test -f "$apk"
           [[ "$(sha256sum "$apk" | cut -d' ' -f1)" == "$EXPECTED_DIGEST" ]]
