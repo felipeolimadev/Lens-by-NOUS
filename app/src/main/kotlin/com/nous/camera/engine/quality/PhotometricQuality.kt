@@ -1,6 +1,5 @@
 package com.nous.camera.engine.quality
 
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -18,6 +17,9 @@ internal object PhotometricQuality {
         val edgeRetention: Float,
         val detailRatio: Float,
         val flatNoiseExcess: Float,
+        val flatCorruptionFraction: Float,
+        val colorDrift: Float,
+        val colorDriftFraction: Float,
         val sourceMean: Float,
         val candidateMean: Float,
         val sourceChroma: Float,
@@ -26,7 +28,8 @@ internal object PhotometricQuality {
         val channelClipDelta: Float,
     ) {
         val monochromeOk: Boolean get() = sourceChroma > 0.012f || candidateChroma <= max(0.018f, sourceChroma * 1.5f)
-        val textureOk: Boolean get() = detailRatio in 0.45f..2.0f && flatNoiseExcess <= 0.018f
+        val textureOk: Boolean get() = detailRatio in 0.45f..2.0f && flatNoiseExcess <= 0.018f && flatCorruptionFraction <= 0.08f
+        val colorOk: Boolean get() = monochromeOk && colorDrift <= 0.055f && colorDriftFraction <= 0.15f
         val structureOk: Boolean get() = structure >= 0.88f && edgeRetention >= 0.80f
     }
 
@@ -57,6 +60,7 @@ internal object PhotometricQuality {
         var detailCand = 0.0
         var flatExcess = 0.0
         var flatCount = 0
+        var flatCorruptionCount = 0
         val tile = 16
         for (top in 0 until height step tile) for (left in 0 until width step tile) {
             val bottom = min(top + tile, height)
@@ -109,12 +113,40 @@ internal object PhotometricQuality {
                 }
             }
             if (stdA < 0.012) {
-                flatExcess += max(0.0, sqrt(hpB / count) - sqrt(hpA / count))
+                val excess = max(0.0, sqrt(hpB / count) - sqrt(hpA / count))
+                flatExcess += excess
+                // Do not allow a handful of strongly corrupted flat regions to
+                // disappear into an image-wide mean.
+                if (excess > 0.04 || sqrt(vb) / gain - stdA > 0.04) flatCorruptionCount++
                 flatCount++
             } else {
                 detailOrig += hpA
                 detailCand += hpB
             }
+        }
+        var driftSum = 0.0
+        var colorCount = 0
+        var highDriftCount = 0
+        var sourceChromaSum = 0.0
+        var candidateChromaSum = 0.0
+        for (i in source.indices) {
+            val p = source[i]
+            val q = candidate[i]
+            val c = chroma(p)
+            sourceChromaSum += c
+            candidateChromaSum += chroma(q)
+            // Ignore unstable near-black or achromatic source chroma; the
+            // separate monochrome guard handles neutral photos.
+            if (a[i] < 0.045f || c < 0.04f) continue
+            val pr = p ushr 16 and 255; val pg = p ushr 8 and 255; val pb = p and 255
+            val qr = q ushr 16 and 255; val qg = q ushr 8 and 255; val qb = q and 255
+            val ps = (pr + pg + pb).coerceAtLeast(1).toDouble()
+            val qs = (qr + qg + qb).coerceAtLeast(1).toDouble()
+            val drift = (kotlin.math.abs(pr / ps - qr / qs) + kotlin.math.abs(pg / ps - qg / qs) +
+                kotlin.math.abs(pb / ps - qb / qs)) * 0.5
+            driftSum += drift
+            colorCount++
+            if (drift > 0.12) highDriftCount++
         }
         val detailFloor = n * 0.000025
         val shadowDelta = (b.count { it <= 0.012f } - a.count { it <= 0.012f }).toFloat() / n
@@ -124,8 +156,11 @@ internal object PhotometricQuality {
             detailRatio = sqrt((detailCand + detailFloor) / (detailOrig + detailFloor)).toFloat(),
             flatNoiseExcess = if (flatCount > 0) (flatExcess / flatCount).toFloat() else 0f,
             sourceMean = a.average().toFloat(), candidateMean = b.average().toFloat(),
-            sourceChroma = source.map { chroma(it) }.average().toFloat(),
-            candidateChroma = candidate.map { chroma(it) }.average().toFloat(),
+            flatCorruptionFraction = if (flatCount > 0) flatCorruptionCount.toFloat() / flatCount else 0f,
+            colorDrift = if (colorCount > 0) (driftSum / colorCount).toFloat() else 0f,
+            colorDriftFraction = if (colorCount > 0) highDriftCount.toFloat() / colorCount else 0f,
+            sourceChroma = (sourceChromaSum / n).toFloat(),
+            candidateChroma = (candidateChromaSum / n).toFloat(),
             shadowClipDelta = shadowDelta,
             channelClipDelta = (candidate.count(::channelClipped) - source.count(::channelClipped)).toFloat() / n,
         )
