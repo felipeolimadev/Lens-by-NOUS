@@ -207,7 +207,7 @@ class DefaultPhotoEnhancementOrchestrator(
                 // scenes, selective portrait-only plans, or RAW-derived input.
                 if (accepted == null && fallbackOperation != null && !analyzedDiagnosis.hasRawBurst &&
                     !analyzedDiagnosis.isIntentionalLowKeyNight &&
-                    (analyzedDiagnosis.meanLuminance < 0.36f || analyzedDiagnosis.meanLuminance > 0.74f)) {
+                    (analyzedDiagnosis.meanLuminance < 0.36f || PointAndShootPolicy.shouldReduceExposure(analyzedDiagnosis))) {
                     val fallbackPlan = plan.copy(operations = listOf(fallbackOperation), isAlreadyBalanced = false)
                     for (strength in listOf(0.65f, 0.35f, 0.18f)) {
                         val trial = makeTonalFallback(nativeOriginal, strength, analyzedDiagnosis.meanLuminance < 0.36f)
