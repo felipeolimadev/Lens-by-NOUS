@@ -3,6 +3,17 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val ciKeystorePath = providers.environmentVariable("NOUS_SIGNING_KEYSTORE_PATH").orNull
+val ciKeystorePassword = providers.environmentVariable("NOUS_SIGNING_STORE_PASSWORD").orNull
+val ciKeyAlias = providers.environmentVariable("NOUS_SIGNING_KEY_ALIAS").orNull
+val ciKeyPassword = providers.environmentVariable("NOUS_SIGNING_KEY_PASSWORD").orNull
+val ciSigningEnabled = listOf(ciKeystorePath, ciKeystorePassword, ciKeyAlias, ciKeyPassword)
+    .all { !it.isNullOrBlank() }
+val signingRequired = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true" || gradle.startParameter.taskNames.any { it.substringAfterLast(':').let { name -> name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("install") || name.startsWith("package") || name == "build" } }
+require(!signingRequired || ciSigningEnabled) { "NOUS unified signing credentials are required for APK builds" }
+require(!ciSigningEnabled || file(requireNotNull(ciKeystorePath)).isFile) { "NOUS signing keystore missing" }
+
+
 android {
     namespace = "com.nous.camera.next"
     compileSdk = 37
@@ -19,7 +30,23 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    // Isolated research application: normal debug signing, never production signing.
+    // Separate application ID, same verified universal NOUS signer.
+    signingConfigs {
+        if (ciSigningEnabled) {
+            create("ciDebug") {
+                storeFile = file(ciKeystorePath!!)
+                storeType = "PKCS12"
+                storePassword = ciKeystorePassword!!
+                keyAlias = ciKeyAlias!!
+                keyPassword = ciKeyPassword!!
+            }
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            if (ciSigningEnabled) signingConfig = signingConfigs.getByName("ciDebug")
+        }
+    }
 }
 
 androidComponents {
