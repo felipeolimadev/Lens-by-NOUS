@@ -16,6 +16,8 @@ import com.nous.camera.next.imaging.BufferLedger
 import com.nous.camera.next.imaging.FrameLease
 import com.nous.camera.next.imaging.MemoryBudget
 import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.abs
 
 internal data class PreviewInfo(val size: Size, val sensorOrientation: Int)
@@ -48,6 +50,32 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
     private var resultTimestamp: Long? = null
     private var imageTimestamp: Long? = null
     private var saving = false
+    private val completedShots = ArrayDeque<JSONObject>()
+    private var shot: JSONObject? = null
+    private var shotStartNs: Long = 0
+    private var droppedReportRows = 0
+
+    /** Snapshot on the actor, explicit export only; no image or URI in diagnostics. */
+    fun report(callback: (String) -> Unit) = actor.post {
+        val memory = ledger.snapshot()
+        val data = JSONObject().put("schema", "lens-next-jpeg-probe-v1")
+            .put("route", "camera2_oem_jpeg").put("saved_count", saved)
+            .put("phase", state.phase.name).put("last_failure", state.failure ?: JSONObject.NULL)
+            .put("camera_id", state.cameraId ?: JSONObject.NULL)
+            .put("dropped_report_rows", droppedReportRows)
+            .put("payload_ledger_process_wide", JSONObject().put("retained_bytes", memory.retainedBytes)
+                .put("peak_bytes", memory.peakBytes).put("active", memory.active))
+            .put("shots", JSONArray(completedShots.toList())).toString(2)
+        main.post { if (!disposed) callback(data) }
+    }
+
+    private fun finishShot(status: String) {
+        val row = shot ?: return
+        shot = null
+        row.put("status", status).put("elapsed_ms", (SystemClock.elapsedRealtimeNanos()-shotStartNs)/1_000_000.0)
+        if (completedShots.size >= 200) { completedShots.removeFirst(); droppedReportRows++ }
+        completedShots.addLast(row)
+    }
 
     private class Payload(val bytes: ByteArray) : AutoCloseable { override fun close() = Unit }
 
@@ -102,7 +130,12 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
                             dispatch(SessionEvent.Timeout(effect.generation, effect.deadlineNs))
                         }, delay)
                     }
-                    is SessionEffect.ReportFailure -> { message = effect.reason; notifyUi() }
+                    is SessionEffect.ReportFailure -> {
+                        message = effect.reason
+                        shot?.put("session_failure",effect.reason)
+                        if (!saving) finishShot(effect.reason)
+                        notifyUi()
+                    }
                     is SessionEffect.DiscardCallback -> Unit // platform callback owns and closes stale resources
                 }
             } catch (e: Exception) {
@@ -197,6 +230,9 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
     private fun capture(e: SessionEffect.Capture) {
         clearPending()
         message = null
+        shotStartNs = SystemClock.elapsedRealtimeNanos()
+        shot = JSONObject().put("generation",e.generation).put("sequence",e.sequence)
+            .put("camera_id",state.cameraId).put("jpeg_orientation_degrees",jpegOrientation(checkNotNull(info).sensorOrientation,rotation))
         val request = checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
         request.addTarget(checkNotNull(reader).surface)
         configureAuto(request)
@@ -206,6 +242,10 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
             override fun onCaptureCompleted(s: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
                 if (!current(e.generation,e.sequence)) return
                 resultTimestamp = result.get(CaptureResult.SENSOR_TIMESTAMP)
+                shot?.put("result_timestamp_ns",resultTimestamp ?: JSONObject.NULL)
+                    ?.put("exposure_ns",result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: JSONObject.NULL)
+                    ?.put("iso",result.get(CaptureResult.SENSOR_SENSITIVITY) ?: JSONObject.NULL)
+                    ?.put("frame_number",result.frameNumber)
                 if (resultTimestamp == null) dispatch(SessionEvent.Error(e.generation,"missing_sensor_timestamp"))
                 else match(e.generation,e.sequence)
             }
@@ -230,11 +270,16 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
                 } ?: error("jpeg_budget_exceeded")
                 pending = lease
                 imageTimestamp = image.timestamp
+                shot?.put("image_timestamp_ns",image.timestamp)?.put("jpeg_bytes",bytes)
+                    ?.put("image_width",image.width)?.put("image_height",image.height)
                 match(g,seq)
             }
         } catch (e: Exception) {
             if (g == state.generation && state.phase == Phase.CAPTURING)
                 dispatch(SessionEvent.Error(g,e.javaClass.simpleName))
+        } catch (_: OutOfMemoryError) {
+            if (g == state.generation && state.phase == Phase.CAPTURING)
+                dispatch(SessionEvent.Error(g,"jpeg_allocation_failed"))
         }
     }
 
@@ -248,6 +293,7 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
         val lease = held.transfer("jpeg-store")
         pending = null
         saving = true
+        shot?.put("timestamp_match",true)
         io.execute {
             val ok = try {
                 lease.borrow { JpegStore.save(app,it.bytes) }
@@ -256,6 +302,7 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
             actor.post {
                 saving = false
                 if (ok) saved++
+                finishShot(if (ok) "saved" else "save_failed")
                 message = if (ok) "jpeg_saved" else "jpeg_save_failed"
                 if (g == state.generation && state.phase == Phase.CAPTURING && state.captureSequence == seq) {
                     if (ok) dispatch(SessionEvent.CaptureFinished(g,seq))
@@ -274,6 +321,7 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
 
     private fun closeResources(g: Long) {
         clearPending()
+        if (!saving && state.failure == null) finishShot("cancelled")
         runCatching { session?.close() }; session = null
         runCatching { reader?.close() }; reader = null
         runCatching { surface?.release() }; surface = null
