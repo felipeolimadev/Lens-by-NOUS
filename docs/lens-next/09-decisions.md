@@ -19,8 +19,10 @@ All decisions provisional until validation evidence. Date 2026-12-10.
 | ADR-013 | iPhone 17 Pro first fixed competitor, not claim latest | revise preregistered before collection if other physical model available |
 | ADR-014 | Keep legacy code for comparison until new slice proven; remove obsolete deps from new variant | not destructive rewrite or simultaneous architecture migrations |
 | ADR-015 | NOUS Design System is sole visual authority; missing reusable UI is contributed upstream and consumed via published Maven artifact | Product-specific composition stays in Lens; no local visual fork; upstream visual approval and compatibility required |
-| ADR-016 | Owner approved automatic public experimental prereleases from lens-next/raw-first after CI validation | Unique lens-next-ci-run-attempt tag; exact source SHA, verified APK digest/signature, build metadata; never latest/stable; no changes to legacy release flow or signing credentials. Debug keys may vary between hosted runs; upgrade continuity is not guaranteed. |
+| ADR-016 | Owner approved automatic public experimental prereleases from lens-next/raw-first after CI validation | Unique lens-next-ci-run-attempt tag; exact source SHA, verified APK digest/signature, build metadata; never latest/stable; no changes to legacy release flow or signing credentials. Superseded signing detail in ADR-018. |
 
 | ADR-017 | Runtime capability and resource negotiation, not a device whitelist | Poco is a reference fixture only. Discover per-camera metadata/streams, plan from live memory, verify actual sessions and capture; GPU and thermal probes and bounded fallback required in later tasks. Model-specific calibration is optional and must never substitute for detection. |
+
+| ADR-018 | Use existing universal NOUS Bitwarden signing identity for Lens Next APKs | Same verified PKCS12 certificate as legacy, distinct application ID. Fail closed on missing secrets/mismatched signer; check again before publishing. Previous runner-signed lab APKs require one-time migration after exporting diagnostics. No key rotation. |
 
 For changes add ADR-NNN with context, considered options, evidence, decision, consequences, reversibility and affected tasks. No undocumented threshold changes after heldout lock.
