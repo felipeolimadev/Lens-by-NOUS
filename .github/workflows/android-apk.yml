@@ -26,11 +26,15 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+      - name: Retrieve private package credentials from Bitwarden
+        uses: bitwarden/sm-action@f1de238fc00c738c56140796018be9084c2b5d21 # v2
+        with:
+          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
+          secrets: |
+            9300ad15-148f-474f-8c30-b51c00d62616 > NOUS_PACKAGES_USER
+            4807a9ae-8fec-4657-a718-b51c00d67c13 > NOUS_PACKAGES_TOKEN
       - name: Resolve and commit exact published dependency
         id: pin
-        env:
-          NOUS_PACKAGES_USER: ${{ github.repository_owner }}
-          NOUS_PACKAGES_TOKEN: ${{ secrets.NOUS_PACKAGES_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -100,75 +104,37 @@ jobs:
           test -f "$ANDROID_HOME/platforms/android-37/android.jar" || test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
           test "$(git rev-parse HEAD)" = "$BUILD_SHA"
           command -v python3
+      - name: Retrieve private package credentials from Bitwarden
+        uses: bitwarden/sm-action@f1de238fc00c738c56140796018be9084c2b5d21 # v2
+        with:
+          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
+          secrets: |
+            9300ad15-148f-474f-8c30-b51c00d62616 > NOUS_PACKAGES_USER
+            4807a9ae-8fec-4657-a718-b51c00d67c13 > NOUS_PACKAGES_TOKEN
       - name: Verify published Design System and committed pin
-        env:
-          NOUS_PACKAGES_USER: ${{ github.repository_owner }}
-          NOUS_PACKAGES_TOKEN: ${{ secrets.NOUS_PACKAGES_TOKEN }}
         run: python3 tools/sync_design_system.py --verify
-      - name: Initialize persistent signing key once
-        if: github.event_name == 'push' && github.event.head_commit.message == 'Initialize Lens CI signing key once'
-        env:
-          GH_TOKEN: ${{ secrets.NOUS_PACKAGES_TOKEN }}
-          EXISTING_BUNDLE: ${{ secrets.ANDROID_CI_SIGNING_BUNDLE }}
-          EXISTING_KEY: ${{ secrets.ANDROID_CI_KEYSTORE_BASE64 }}
-          EXISTING_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
+      - name: Retrieve NOUS signing secrets from Bitwarden
+        uses: bitwarden/sm-action@f1de238fc00c738c56140796018be9084c2b5d21 # v2
+        with:
+          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
+          secrets: |
+            7cf9150f-a199-46b0-a602-b51c00d50740 > NOUS_SIGNING_KEYSTORE_BASE64
+            264d5538-e35a-4f86-83db-b51c00d530e9 > NOUS_SIGNING_STORE_PASSWORD
+            6166bf5c-3e93-4597-8e9e-b51c00d553db > NOUS_SIGNING_KEY_ALIAS
+            f6a91f67-e8d2-42a2-a4db-b51c00d581cc > NOUS_SIGNING_KEY_PASSWORD
+            6fe0977c-29d7-4b51-a3db-b51c00d5b7fa > NOUS_SIGNING_SHA256
+            98af6278-4b21-4368-8cf3-b51c00d5caf4 > NOUS_SIGNING_SHA1
+      - name: Prepare and verify unified signing key
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          if [[ -n "$EXISTING_BUNDLE" || -n "$EXISTING_KEY" || -n "$EXISTING_PASSWORD" ]]; then
-            echo 'Existing signing configuration detected; refusing to replace it.'
-            exit 0
-          fi
-          names="$(gh secret list --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')" || { echo '::error::PAT cannot list repository secrets; manual signing setup required'; exit 1; }
-          if grep -Fxq -e ANDROID_CI_SIGNING_BUNDLE -e ANDROID_CI_KEYSTORE_BASE64 -e ANDROID_CI_KEYSTORE_PASSWORD <<< "$names"; then
-            echo '::error::Signing secret already exists; start a fresh workflow instead of replacing it.'
-            exit 1
-          fi
-          tmp="$(mktemp -d "$RUNNER_TEMP/lens-signing.XXXXXX")"
-          trap 'rm -rf -- "$tmp"' EXIT
-          export LENS_NEW_PASSWORD="$(openssl rand -hex 32)"
-          echo "::add-mask::$LENS_NEW_PASSWORD"
-          keytool -genkeypair -alias nous-ci-debug -keyalg RSA -keysize 3072 -validity 10000 -storetype PKCS12 -keystore "$tmp/lens.p12" -storepass:env LENS_NEW_PASSWORD -keypass:env LENS_NEW_PASSWORD -dname 'CN=Lens CI, O=NOUS'
-          python3 -c 'import base64,json,os,sys; print(json.dumps({"password":os.environ["LENS_NEW_PASSWORD"],"keystore_base64":base64.b64encode(open(sys.argv[1],"rb").read()).decode()}))' "$tmp/lens.p12" > "$tmp/bundle.json"
-          gh secret set ANDROID_CI_SIGNING_BUNDLE --repo "$GITHUB_REPOSITORY" < "$tmp/bundle.json" || { echo '::error::PAT cannot create repository secret; manual signing setup required'; exit 1; }
-          cp "$tmp/bundle.json" "$RUNNER_TEMP/lens-signing-bundle-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
-          echo 'Persistent signing secret created; future builds will reuse it.'
+          python3 tools/nous_signing.py prepare "$RUNNER_TEMP/nous-signing"
+          echo "NOUS_SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/nous-signing/key.p12" >> "$GITHUB_ENV"
+          echo "NOUS_SIGNING_KEYSTORE_BASE64=" >> "$GITHUB_ENV"
       - name: Build and run unit tests
-        env:
-          NOUS_PACKAGES_USER: ${{ github.repository_owner }}
-          NOUS_PACKAGES_TOKEN: ${{ secrets.NOUS_PACKAGES_TOKEN }}
-          ANDROID_CI_SIGNING_BUNDLE: ${{ secrets.ANDROID_CI_SIGNING_BUNDLE }}
-          ANDROID_CI_KEYSTORE_BASE64: ${{ secrets.ANDROID_CI_KEYSTORE_BASE64 }}
-          ANDROID_CI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
-          ANDROID_CI_KEY_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
-          ANDROID_CI_KEY_ALIAS: nous-ci-debug
         shell: bash
         run: |
           set -euo pipefail
-          umask 077
-          bundle_file="$RUNNER_TEMP/lens-signing-bundle-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
-          if [[ -z "$ANDROID_CI_SIGNING_BUNDLE" && -f "$bundle_file" ]]; then
-            ANDROID_CI_SIGNING_BUNDLE="$(cat "$bundle_file")"
-            export ANDROID_CI_SIGNING_BUNDLE
-          fi
-          if [[ -n "$ANDROID_CI_SIGNING_BUNDLE" ]]; then
-            ANDROID_CI_KEYSTORE_BASE64="$(python3 -c 'import json,os; print(json.loads(os.environ["ANDROID_CI_SIGNING_BUNDLE"])["keystore_base64"])')"
-            ANDROID_CI_KEYSTORE_PASSWORD="$(python3 -c 'import json,os; print(json.loads(os.environ["ANDROID_CI_SIGNING_BUNDLE"])["password"])')"
-            ANDROID_CI_KEY_PASSWORD="$ANDROID_CI_KEYSTORE_PASSWORD"
-            export ANDROID_CI_KEYSTORE_PASSWORD ANDROID_CI_KEY_PASSWORD
-            echo "::add-mask::$ANDROID_CI_KEYSTORE_PASSWORD"
-            echo "::add-mask::$ANDROID_CI_KEYSTORE_BASE64"
-          fi
-          unset ANDROID_CI_SIGNING_BUNDLE
-          rm -f -- "$bundle_file"
-          test -n "$ANDROID_CI_KEYSTORE_BASE64" || { echo "::error::Missing CI signing key; do not silently rotate it"; exit 1; }
-          test -n "$ANDROID_CI_KEYSTORE_PASSWORD" || { echo "::error::Missing existing CI signing password"; exit 1; }
-          ANDROID_CI_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/lens-ci.XXXXXX.p12")"
-          export ANDROID_CI_KEYSTORE_PATH
-          trap 'rm -f "$ANDROID_CI_KEYSTORE_PATH"' EXIT
-          printf '%s' "$ANDROID_CI_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_CI_KEYSTORE_PATH"
-          unset ANDROID_CI_KEYSTORE_BASE64
           bash ./gradlew --no-daemon --build-cache --no-configuration-cache --refresh-dependencies :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
           mkdir -p "$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           out="$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -177,6 +143,7 @@ jobs:
           printf '%s\n' "$BUILD_SHA" > "$out/commit.txt"
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
           test -n "$apksigner"
+          python3 tools/nous_signing.py verify "$out/Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk" "$apksigner"
           "$apksigner" verify --verbose --print-certs "$out/Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk" > "$out/signing.txt"
           (cd "$out" && sha256sum "Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk" > SHA256SUMS.txt)
       - name: Collect full lint diagnostics on failure
@@ -198,6 +165,12 @@ jobs:
             app/build/test-results/testDebugUnitTest/*.xml
           if-no-files-found: warn
           retention-days: 14
+      - name: Remove temporary signing material
+        if: always()
+        shell: bash
+        run: |
+          rm -rf -- "$RUNNER_TEMP/nous-signing"
+          for name in NOUS_SIGNING_KEYSTORE_BASE64 NOUS_SIGNING_STORE_PASSWORD NOUS_SIGNING_KEY_PASSWORD NOUS_SIGNING_KEYSTORE_PATH NOUS_PACKAGES_TOKEN; do echo "$name=" >> "$GITHUB_ENV"; done
       - name: Upload verified APK
         uses: actions/upload-artifact@v7
         with:
@@ -227,4 +200,3 @@ jobs:
         shell: bash
         run: |
           rm -rf -- "$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          rm -f -- "$RUNNER_TEMP/lens-signing-bundle-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
