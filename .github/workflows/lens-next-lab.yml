@@ -22,6 +22,11 @@ jobs:
     if: github.ref == 'refs/heads/lens-next/raw-first'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      apk_id: ${{ steps.apk.outputs.artifact-id }}
+      evidence_id: ${{ steps.evidence.outputs.artifact-id }}
+      digest: ${{ steps.verify.outputs.digest }}
+      build_attempt: ${{ steps.verify.outputs.attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,6 +60,7 @@ jobs:
         run: |
           bash gradlew -PlensNext=true --refresh-dependencies --no-configuration-cache --stacktrace --console=plain :next:testDebugUnitTest :next:lintDebug :next:assembleDebug
       - name: Verify package and inventory
+        id: verify
         run: |
           set -euo pipefail
           apk=next/build/outputs/apk/debug/next-debug.apk
@@ -76,7 +82,10 @@ jobs:
           test -n "$apksigner"
           "$apksigner" verify --print-certs "$apk" > evidence/signing.txt
           (cd evidence && sha256sum *.apk > SHA256SUMS.txt)
+          echo "digest=$(cut -d' ' -f1 evidence/SHA256SUMS.txt)" >> "$GITHUB_OUTPUT"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Upload experimental APK only
+        id: apk
         uses: actions/upload-artifact@v7
         with:
           path: evidence/LensNext-Lab-*.apk
@@ -84,6 +93,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Upload checks and provenance
+        id: evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -95,3 +105,89 @@ jobs:
             next/build/test-results/testDebugUnitTest/*.xml
           if-no-files-found: warn
           retention-days: 14
+
+  publish:
+    needs: lab
+    if: github.ref == 'refs/heads/lens-next/raw-first' && needs.lab.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: nous-publication-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.lab.outputs.apk_id }}
+          path: ${{ runner.temp }}/next-apk
+          skip-decompress: true
+          digest-mismatch: error
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.lab.outputs.evidence_id }}
+          path: ${{ runner.temp }}/next-evidence
+          digest-mismatch: error
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools build-tools;36.0.0
+      - name: Verify and publish immutable experimental prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_DIGEST: ${{ needs.lab.outputs.digest }}
+          BUILD_ATTEMPT: ${{ needs.lab.outputs.build_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/lens-next/raw-first ]]
+          [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$BUILD_ATTEMPT" =~ ^[0-9]+$ ]]
+          tag="lens-next-ci-$GITHUB_RUN_NUMBER-$BUILD_ATTEMPT"
+          filename="LensNext-Lab-$GITHUB_RUN_NUMBER-$BUILD_ATTEMPT.apk"
+          apk="$RUNNER_TEMP/next-apk/$filename"
+          test -f "$apk"
+          [[ "$(sha256sum "$apk" | cut -d' ' -f1)" == "$EXPECTED_DIGEST" ]]
+          mapfile -t commits < <(find "$RUNNER_TEMP/next-evidence" -type f -name commit.txt)
+          [[ "${#commits[@]}" == 1 ]]
+          meta="$(dirname "${commits[0]}")"
+          [[ "$(cat "$meta/commit.txt")" == "$GITHUB_SHA" ]]
+          [[ "$(cat "$meta/SHA256SUMS.txt")" == "$EXPECTED_DIGEST  $filename" ]]
+          test -s "$meta/design-system.json"
+          [[ "$(jq -r .source_sha "$meta/design-system.json")" =~ ^[0-9a-f]{40}$ ]]
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -n "$apksigner"
+          out="$RUNNER_TEMP/next-release"
+          mkdir -p "$out"
+          cp "$apk" "$out/$filename"
+          cp "$meta/design-system.json" "$out/design-system.json"
+          "$apksigner" verify --print-certs "$apk" > "$out/signing.txt"
+          (cd "$out" && sha256sum "$filename" > SHA256SUMS.txt)
+          jq -n --arg sha "$GITHUB_SHA" --arg apk "$filename" --arg digest "$EXPECTED_DIGEST" \
+            --arg run "$GITHUB_RUN_ID" --arg number "$GITHUB_RUN_NUMBER" --arg attempt "$BUILD_ATTEMPT" \
+            --slurpfile ds "$out/design-system.json" \
+            '{source_sha:$sha,branch:"lens-next/raw-first",application_id:"com.nous.camera.next",apk:$apk,apk_sha256:$digest,run_id:$run,run_number:$number,build_attempt:$attempt,design_system:$ds[0],unit_tests:"passed",lint:"passed",signature:"verified_debug",device_tests:"not run",channel:"experimental"}' > "$out/build-info.json"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release already exists; immutable policy prohibits overwrite"
+            exit 1
+          fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "::error::Tag already exists; refusing reuse"
+            exit 1
+          fi
+          printf '%s\n' \
+            'Experimental Lens Next laboratory build. Not a production Lens update.' \
+            "Source: $GITHUB_SHA" \
+            "CI: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            'Unit tests, lint, package inventory and APK signature passed. Physical camera tests not run.' \
+            'App ID: com.nous.camera.next. Debug signing may vary between runners; update compatibility is not guaranteed.' \
+            'Do not uninstall the original Lens. Preserve experimental reports before replacing the lab app.' > "$out/notes.md"
+          gh release create "$tag" "$out/$filename" "$out/SHA256SUMS.txt" "$out/signing.txt" "$out/build-info.json" "$out/design-system.json" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lens Next Lab — Build $GITHUB_RUN_NUMBER.$BUILD_ATTEMPT" \
+            --notes-file "$out/notes.md" --draft --prerelease --latest=false
+          # Draft must contain all five expected assets before making it public.
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease | jq -e \
+            --arg apk "$filename" '.isDraft and .isPrerelease and ([.assets[].name] | sort) == ([$apk,"SHA256SUMS.txt","signing.txt","build-info.json","design-system.json"] | sort)'
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,tagName | jq -e --arg tag "$tag" '.isPrerelease and (.isDraft | not) and .tagName == $tag'
+          echo "Experimental prerelease: https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
