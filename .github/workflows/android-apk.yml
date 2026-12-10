@@ -173,18 +173,29 @@ jobs:
           bash ./gradlew --no-daemon --build-cache --no-configuration-cache --refresh-dependencies :app:testDebugUnitTest :app:assembleDebug
           mkdir -p "$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           out="$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          cp app/build/outputs/apk/debug/app-debug.apk "$out/Lens-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$out/Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk"
           cp gradle/nous-design-system.lock.json "$out/design-system.json"
           printf '%s\n' "$BUILD_SHA" > "$out/commit.txt"
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
           test -n "$apksigner"
-          "$apksigner" verify --verbose --print-certs "$out/Lens-debug.apk" > "$out/signing.txt"
-          (cd "$out" && sha256sum Lens-debug.apk > SHA256SUMS.txt)
+          "$apksigner" verify --verbose --print-certs "$out/Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk" > "$out/signing.txt"
+          (cd "$out" && sha256sum "Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk" > SHA256SUMS.txt)
       - name: Upload verified APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/Lens-debug-${{ github.run_number }}-${{ github.run_attempt }}.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload APK verification metadata
         uses: actions/upload-artifact@v4
         with:
-          name: lens-debug-${{ needs.sync.outputs.build_sha }}
-          path: ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/
+          name: lens-metadata-${{ needs.sync.outputs.build_sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/design-system.json
+            ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/commit.txt
+            ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/signing.txt
+            ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 90
       - name: Remove staging files

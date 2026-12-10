@@ -197,3 +197,7 @@ This owner-authorized policy supersedes conflicting legacy design-system depende
 - On the next implementation/build task, audit and migrate existing Gradle wiring, implement a reusable pre-build synchronization script and fail-closed Gradle/CI guard, and test success and failure paths. Preserve GitHub-hosted build and signing rules; synchronize and commit the exact dependency pin before transferring the intended SHA to the build host. Do not claim enforcement is implemented until verified.
 - Use shared public components and tokens; keep app-specific logic local. For missing reusable components, delegate to the central Design System repository, follow contribution and visual approval rules, test, push approved changes to main, verify publication, then synchronize the consumer. Never fork shared UI locally.
 - Report the resolved package version, upstream SHA, build/test evidence and blockers. Apply this policy to all agents and subagents.
+
+## GitHub Actions APK artifacts
+
+Upload each distributable APK as a single raw `.apk` using `actions/upload-artifact@v7` with `archive: false`. Include run number and attempt in its filename. Keep signing verification, checksums and provenance as a separate ZIP; the checksum must refer to the delivered APK's exact filename. Preserve signing, tests and mandatory remote Design System synchronization. Do not create public releases to deliver CI APKs.
