@@ -11,6 +11,10 @@ import com.nous.camera.core.model.SkippedOperation
  * Thresholds are initial engineering defaults, not device-calibrated measurements.
  */
 object PointAndShootPolicy {
+    fun shouldReduceExposure(diagnosis: ImageDiagnosis): Boolean =
+        diagnosis.meanLuminance > 0.74f && diagnosis.p05Luminance > 0.30f ||
+            diagnosis.meanLuminance > 0.66f && diagnosis.highlightClipRatio > 0.08f && diagnosis.p05Luminance > 0.20f
+
     fun refine(diagnosis: ImageDiagnosis, proposal: EnhancementPlan): EnhancementPlan {
         val operations = mutableListOf<PlannedOperation>()
         fun add(type: OperationType, strength: Float, reason: String) {
@@ -29,8 +33,9 @@ object PointAndShootPolicy {
         val backlit = faceBacklit || subjectBacklit
         val lowKey = diagnosis.isIntentionalLowKeyNight
         val noisy = diagnosis.noiseEstimate >= 0.020f
-        val under = diagnosis.meanLuminance < 0.36f && diagnosis.p95Luminance < 0.82f
-        val over = diagnosis.meanLuminance > 0.74f && diagnosis.p05Luminance > 0.30f
+        val under = diagnosis.meanLuminance < 0.36f && (diagnosis.p95Luminance < 0.82f ||
+            (diagnosis.p05Luminance > 0.018f && diagnosis.shadowClipRatio < 0.25f))
+        val over = shouldReduceExposure(diagnosis)
 
         if (!lowKey && diagnosis.isNightScene && !backlit && diagnosis.meanLuminance < 0.38f) {
             add(OperationType.NIGHT_RESTORATION, diagnosis.nightConfidence.coerceIn(0.25f, 0.60f),
