@@ -1,0 +1,36 @@
+{
+  "schema": "lens-next-legacy-baseline-v1",
+  "revision": "f98fffd7e1bf0fb7cd730d588483fbf09dbf6c7b",
+  "recorded": "2026-12-10",
+  "apk": {
+    "run_id": 48622390795,
+    "artifact_id": 16444980493,
+    "filename": "Lens-debug-57-1.apk",
+    "sha256": "1526b5509766cb57c4c226ea7b5951ff7f79c3c1a2697fd8eb665e2bb45bef87",
+    "metadata_artifact": 16445005286,
+    "hash_evidence": "downloaded CI verification metadata; APK bytes not independently downloaded or hashed"
+  },
+  "design_system": {
+    "version": "0.1.0-dev.38.1",
+    "source_sha": "2e465e7c912fdabebb0487bb810fb530ccd58ae1"
+  },
+  "benchmarks": [
+    {
+      "name": "exposure screening",
+      "run": 48618714254,
+      "report": 16440500689
+    },
+    {
+      "name": "P2 screening",
+      "run": 48622389785,
+      "report": 16442687652
+    }
+  ],
+  "limitations": [
+    "legacy RAW cap 4 MP, retained 64 MiB, min 6 frames",
+    "historical Poco rear RAW16 12.58 MP, front 5 MP; reprobe required",
+    "P1/P2 JPEG experiments do not validate RAW or physical GPU",
+    "no private photos included",
+    "artifact URLs expire; retain metadata and regenerate only with verified inputs"
+  ]
+}
