@@ -8,6 +8,8 @@ import android.os.Bundle
 import android.view.TextureView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +29,10 @@ import com.nous.camera.next.capture.JpegCamera
 import com.nous.camera.next.capture.Phase
 import com.nous.camera.next.capture.PreviewInfo
 import kotlin.math.min
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Diagnostic camera screen. UI owns lifecycle and preview geometry; camera actor owns HAL. */
 class CaptureLabActivity : ComponentActivity() {
@@ -50,6 +56,26 @@ class CaptureLabActivity : ComponentActivity() {
         }
         setContent {
             NousTheme {
+                var report by remember { mutableStateOf<String?>(null) }
+                var exportBusy by remember { mutableStateOf(false) }
+                var exportMessage by remember { mutableStateOf<Int?>(null) }
+                val scope = rememberCoroutineScope()
+                val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+                    val data = report
+                    report = null
+                    if (uri == null || data == null) exportBusy = false
+                    else scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                contentResolver.openOutputStream(uri,"w")?.use { it.write(data.toByteArray(Charsets.UTF_8)) }
+                                    ?: error("No output stream")
+                            }
+                            exportMessage = R.string.inventory_saved
+                        } catch (c: CancellationException) { throw c }
+                        catch (_: Exception) { exportMessage = R.string.inventory_failed }
+                        finally { exportBusy = false }
+                    }
+                }
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(
                         modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(NousSpacing.lg),
@@ -99,6 +125,17 @@ class CaptureLabActivity : ComponentActivity() {
                         if (ui.phase == Phase.CLOSED) {
                             NousButton(onClick = { start() }, style = NousButtonStyle.Secondary,
                                 modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.capture_retry)) }
+                        }
+                        exportMessage?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
+                        NousButton(onClick = {
+                            exportBusy = true
+                            camera.report { json ->
+                                report = json
+                                exporter.launch("LensNext_JpegProbe.json")
+                            }
+                        }, enabled = !exportBusy && ui.phase != Phase.CAPTURING,
+                            style = NousButtonStyle.Secondary, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.inventory_export))
                         }
                         NousButton(onClick = { finish() }, style = NousButtonStyle.Secondary,
                             modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.capture_back)) }
