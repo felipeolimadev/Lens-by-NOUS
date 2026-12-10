@@ -14,4 +14,20 @@
     <string name="inventory_failed">Não foi possível concluir a operação. Tente novamente.</string>
     <string name="inventory_saved">Diagnóstico exportado.</string>
     <string name="inventory_count">Câmeras anunciadas: %1$d</string>
+    <string name="capture_open">Abrir laboratório JPEG</string>
+    <string name="capture_title">Captura de referência</string>
+    <string name="capture_subtitle">Camera2 · JPEG do sensor/ISP do aparelho. Sem revelação RAW ou IA.</string>
+    <string name="capture_closed">Câmera fechada</string>
+    <string name="capture_opening">Abrindo câmera…</string>
+    <string name="capture_configuring">Configurando streams…</string>
+    <string name="capture_preview">Visor ativo</string>
+    <string name="capture_capturing">Capturando e salvando…</string>
+    <string name="capture_closing">Encerrando câmera…</string>
+    <string name="capture_failed">Falha de encerramento. Retorne ao laboratório.</string>
+    <string name="capture_saved">JPEG salvo em Pictures/LensNext.</string>
+    <string name="capture_error">Diagnóstico: %1$s</string>
+    <string name="capture_count">Fotografias salvas nesta sessão: %1$d</string>
+    <string name="capture_shutter">Fotografar</string>
+    <string name="capture_retry">Tentar abrir câmera</string>
+    <string name="capture_back">Voltar ao laboratório</string>
 </resources>
