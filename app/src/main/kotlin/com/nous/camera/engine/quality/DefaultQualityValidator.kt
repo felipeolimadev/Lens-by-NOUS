@@ -23,6 +23,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -294,54 +295,40 @@ class DefaultQualityValidator(
         val needsRollOff = clipDelta > PureQualityChecks.HIGHLIGHT_CLIP_DELTA_LIMIT
         val hasFaces = diagnosis.faces.isNotEmpty()
 
-        if (needsRollOff || hasFaces) {
+        // Guard native pixels in bounded scanlines, not two full-frame IntArrays.
+        // This is particularly important on devices with a 256 MiB Java heap.
+        if (needsRollOff) {
+            if (!workingBitmap.isMutable || workingBitmap === originalBitmap) {
+                workingBitmap = workingBitmap.copy(Bitmap.Config.ARGB_8888, true)
+            }
             val w = workingBitmap.width
-            val h = workingBitmap.height
-            val origNative = IntArray(w * h)
-            val candNative = IntArray(w * h)
-
-            val scaledOrigForCompare = if (originalBitmap.width == w && originalBitmap.height == h) {
-                originalBitmap
-            } else {
-                Bitmap.createScaledBitmap(originalBitmap, w, h, true)
+            val origRow = IntArray(w)
+            val candRow = IntArray(w)
+            for (y in 0 until workingBitmap.height) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                originalBitmap.getPixels(origRow, 0, w, 0, y, w, 1)
+                workingBitmap.getPixels(candRow, 0, w, 0, y, w, 1)
+                PureQualityChecks.applyHighlightRollOffInPlace(origRow, candRow)
+                workingBitmap.setPixels(candRow, 0, w, 0, y, w, 1)
             }
-            try {
-                scaledOrigForCompare.getPixels(origNative, 0, w, 0, 0, w, h)
-                workingBitmap.getPixels(candNative, 0, w, 0, 0, w, h)
+            modifiedCandidate = true
+            notes += "Highlight Guard: compressao suave aplicada para conter altas-luzes."
+        }
 
-                if (needsRollOff) {
-                    PureQualityChecks.applyHighlightRollOffInPlace(origNative, candNative)
-                    modifiedCandidate = true
-                    notes += "Highlight Guard: compressao suave aplicada para conter altas-luzes."
-                }
-
-                if (hasFaces) {
-                    val restored = PureQualityChecks.enforceSkinHueLockInPlace(
-                        originalArgb = origNative,
-                        candidateArgb = candNative,
-                        width = w,
-                        height = h,
-                        faces = diagnosis.faces,
-                    )
-                    if (restored) {
-                        modifiedCandidate = true
-                        notes += "Skin Hue Lock: crominancia facial protegida contra desvio de matiz."
-                    } else {
-                        notes += "Skin Hue Lock: matiz de pele natural verificado."
-                    }
-                }
-
-                if (modifiedCandidate) {
-                    if (!workingBitmap.isMutable) {
-                        workingBitmap = workingBitmap.copy(Bitmap.Config.ARGB_8888, true)
-                    }
-                    workingBitmap.setPixels(candNative, 0, w, 0, 0, w, h)
-                }
-            } finally {
-                if (scaledOrigForCompare !== originalBitmap && !scaledOrigForCompare.isRecycled) {
-                    scaledOrigForCompare.recycle()
-                }
+        if (hasFaces) {
+            val skinProxy = extract256ProxyPair(originalBitmap, workingBitmap, 512)
+            val flagged = diagnosis.faces.filter { face ->
+                PureQualityChecks.enforceSkinHueLockInPlace(skinProxy.origArgb, skinProxy.candArgb.copyOf(),
+                    skinProxy.width, skinProxy.height, listOf(face))
             }
+            if (flagged.isNotEmpty()) {
+                if (!workingBitmap.isMutable || workingBitmap === originalBitmap) {
+                    workingBitmap = workingBitmap.copy(Bitmap.Config.ARGB_8888, true)
+                }
+                for (face in flagged) lockSkinNativeRows(originalBitmap, workingBitmap, face)
+                modifiedCandidate = true
+                notes += "Skin Hue Lock: crominancia facial protegida contra desvio de matiz."
+            } else notes += "Skin Hue Lock: crominancia facial sem desvio relevante no proxy."
         }
 
         if (modifiedCandidate) {
@@ -356,11 +343,12 @@ class DefaultQualityValidator(
             val identityResult = withContext(faceValidationDispatcher) {
                 validateFaceIdentity(originalBitmap, workingBitmap, diagnosis.faces)
             }
-            faceIdentityOk = identityResult.first
+            faceIdentityOk = identityResult?.first ?: true
+            notes += if (identityResult == null) "face_identity=unavailable" else "face_identity=checked"
             if (!faceIdentityOk) {
                 notes += "Travva biométrica facial: similaridade abaixo do limite, reducao da restauracao facial."
             }
-        }
+        } else if (hasFaces) notes += "face_identity=unavailable"
 
         // Keep LF-SSIM for continuity, but validate intended tone changes with
         // exposure-compensated spatial/detail metrics, not luminance similarity alone.
@@ -425,6 +413,41 @@ class DefaultQualityValidator(
             validatedBitmap = workingBitmap,
             report = report,
         )
+    }
+
+    private suspend fun lockSkinNativeRows(original: Bitmap, candidate: Bitmap, face: FaceRegion) {
+        val bounds = face.boundsNormalized
+        val w = candidate.width
+        val h = candidate.height
+        val cx = bounds.centerX * w
+        val cy = bounds.centerY * h
+        val rx = max(6f, bounds.width * w * 0.58f)
+        val ry = max(6f, bounds.height * h * 0.62f)
+        val minX = max(0, (cx - rx).toInt())
+        val maxX = min(w, (cx + rx).toInt() + 1)
+        val minY = max(0, (cy - ry).toInt())
+        val maxY = min(h, (cy + ry).toInt() + 1)
+        val width = maxX - minX
+        if (width <= 0 || minY >= maxY) return
+        val origRow = IntArray(width)
+        val candRow = IntArray(width)
+        for (y in minY until maxY) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            original.getPixels(origRow, 0, width, minX, y, width, 1)
+            candidate.getPixels(candRow, 0, width, minX, y, width, 1)
+            for (i in 0 until width) {
+                val dist = hypot((minX + i - cx) / rx, (y - cy) / ry)
+                if (dist >= 1f) continue
+                val t = ((dist - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                val weight = 1f - t * t * (3f - 2f * t)
+                val o = origRow[i]; val c = candRow[i]
+                val ol = PurePixelMetrics.rgbToLab(o ushr 16 and 255, o ushr 8 and 255, o and 255)
+                val cl = PurePixelMetrics.rgbToLab(c ushr 16 and 255, c ushr 8 and 255, c and 255)
+                candRow[i] = PurePixelMetrics.labToArgb(cl.l, cl.a + (ol.a - cl.a) * weight,
+                    cl.b + (ol.b - cl.b) * weight, c ushr 24 and 255)
+            }
+            candidate.setPixels(candRow, 0, width, minX, y, width, 1)
+        }
     }
 
     /**
@@ -592,9 +615,9 @@ class DefaultQualityValidator(
         originalBitmap: Bitmap,
         candidateBitmap: Bitmap,
         faces: List<FaceRegion>,
-    ): Pair<Boolean, Float> {
-        val validator = onnxFaceIdentityValidator ?: return Pair(true, 1.0f)
-        if (faces.isEmpty()) return Pair(true, 1.0f)
+    ): Pair<Boolean, Float>? {
+        val validator = onnxFaceIdentityValidator ?: return null
+        if (faces.isEmpty()) return null
 
         var minSimilarity = 1.0f
         var checkedCount = 0
@@ -629,7 +652,7 @@ class DefaultQualityValidator(
             }
         }
 
-        if (checkedCount == 0) return Pair(true, 1.0f)
+        if (checkedCount == 0) return null
         return Pair(isFaceIdentityPreserved(minSimilarity), minSimilarity)
     }
 
