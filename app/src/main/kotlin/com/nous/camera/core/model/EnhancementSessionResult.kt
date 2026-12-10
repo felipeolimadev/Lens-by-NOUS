@@ -14,4 +14,6 @@ data class EnhancementResult(
     val nativeOriginal: Bitmap,
     val nativeEnhanced: Bitmap,
     val processingLog: String = "",
+    /** Only collected by opt-in benchmark runs; bounded JPEG of unchecked router output. */
+    val benchmarkCandidateJpeg: ByteArray? = null,
 )
