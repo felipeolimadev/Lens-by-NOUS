@@ -78,6 +78,32 @@ class PhotoTestSessionStore(context: Context) {
         writeText(File(dir, "captured"), "1")
     }
 
+    /** Imported web samples are never reported as camera captures. */
+    fun isImported(s: TestScenario, attempt: String): Boolean =
+        File(directory(s, attempt), "external-source.json").isFile
+
+    suspend fun importBenchmark(s: TestScenario): String = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val current = snapshot().slots.first { it.scenario == s }
+            val existing = current.attempt
+            if (current.pending && existing != null) {
+                check(isImported(s, existing)) { "Há uma captura real pendente. Retome-a primeiro." }
+                return@withLock existing
+            }
+            val attempt = newAttempt(s)
+            val dir = directory(s, attempt)
+            try {
+                val provenance = WebPhotoBenchmark.download(s, File(dir, "original.jpg"))
+                writeText(File(dir, "external-source.json"), provenance.toString(2))
+                writeText(File(dir, "captured"), "1")
+                attempt
+            } catch (error: Throwable) {
+                dir.deleteRecursively()
+                throw error
+            }
+        }
+    }
+
     fun completedImage(s: TestScenario, processed: Boolean): File? =
         attempts(s).firstOrNull(::isComplete)?.let { File(it, if (processed) "processed.jpg" else "original.jpg") }
 
@@ -111,6 +137,12 @@ class PhotoTestSessionStore(context: Context) {
                     writeText(File(dir, "processing-log.txt"), result.processingLog + "\ntest.scenario=${s.id}\nui.final_intensity_percent=100\n")
                     val captureContext = File(dir, "capture-context.json")
                     if (captureContext.isFile) metadata.put("camera_capture_context", JSONObject(captureContext.readText()))
+                    val externalSource = File(dir, "external-source.json")
+                    if (externalSource.isFile) {
+                        metadata.put("source", "imported")
+                        metadata.put("benchmark_source", JSONObject(externalSource.readText()))
+                        metadata.put("device_camera_capture_tested", false)
+                    }
                     metadata.put("requested_scenario", s.id)
                     metadata.put("output_intensity_percent", 100)
                     metadata.put("test_output", "quality_gate_selected_auto_output_at_100_percent")
@@ -135,14 +167,14 @@ class PhotoTestSessionStore(context: Context) {
             check(snapshot().allCompleted) { "Conclua todos os cenários." }
             check(diagnosticFile.isFile) { "Execute o diagnóstico." }
             ZipOutputStream(destination).use { zip ->
-                val manifest = JSONObject().put("schema_version", 1)
+                val manifest = JSONObject().put("schema_version", 2)
                     .put("app_version", com.nous.camera.BuildConfig.VERSION_NAME)
                     .put("export_epoch_ms", System.currentTimeMillis())
                     .put("scenarios", JSONArray(TestScenario.entries.map { it.id }))
                     .put("originals_contain_source_exif", true)
                     .put("raw_frame_pixels_included", false)
                     .put("processed_intensity_percent", 100)
-                    .put("notes", "Scenario labels are user selected; inspect actual capture metadata. RAW buffers are volatile and not exported.")
+                    .put("notes", "Scenario labels describe intended test conditions. Imported web samples test post-processing, not the device camera, RAW, or live capture. See benchmark_source for attribution and license. RAW buffers are volatile and not exported.")
                 zip.putNextEntry(ZipEntry("manifest.json"))
                 zip.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
