@@ -49,8 +49,11 @@ assert m and sdk, "Missing APK manifest metadata"
 pkg, code, name = m.groups()
 assert pkg == "com.nous.camera"
 assert int(code) == int(os.environ["GITHUB_RUN_NUMBER"])*1000 + int(os.environ["GITHUB_RUN_ATTEMPT"])
-cert = re.findall(r"(?im)^\s*Signer #1 certificate SHA-?256 digest:\s*([0-9a-f]{64})\s*$", (out / "signing.txt").read_text())
-assert cert and set(cert) == {"ef38920d1edc0ac610bc25a12f5acda280dcf36fcc94f7255268f8ab1283f587"}, "Unexpected unified signing certificate"
+report = (out / "signing.txt").read_text()
+counts = re.findall(r"(?im)^\s*Number of signers:\s*(\d+)\s*$", report)
+digests = re.findall(r"(?im)^\s*(?:V[1234](?:\.\d+)?\s+)?Signer(?:\s+#\d+)?\s*:?\s*certificate SHA-?256 digest:\s*([0-9a-f: ]+)\s*$", report)
+cert = sorted({re.sub(r"[: ]", "", d).lower() for d in digests})
+assert counts and set(counts) == {"1"} and cert == ["ef38920d1edc0ac610bc25a12f5acda280dcf36fcc94f7255268f8ab1283f587"], "Unexpected unified signing certificate"
 apk = out / (app+".apk")
 with apk.open("rb") as f: digest = hashlib.file_digest(f, "sha256").hexdigest()
 data = dict(schemaVersion=1, appName=app, packageName=pkg, versionCode=int(code), versionName=name, minSdk=int(sdk[1]), apkName=apk.name, sha256=digest, signingSha256=cert[0], channel="ci")
