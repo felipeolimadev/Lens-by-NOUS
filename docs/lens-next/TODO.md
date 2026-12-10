@@ -56,9 +56,10 @@ For each task: record commit, test commands, artifacts, device/OS/driver where r
   - Work: Create session, preview, AE/AF, shutter, correct orientation, save atomically.
   - Acceptance: Physical 20 shots and lifecycle smoke; no model inference.
 - [ ] **F11 (P0) Stream negotiation probe**
+  - Initial pure runtime JPEG planner and five tests added; actual JPEG route now selects advertised sizes from live heap/system memory. No device model or camera ID assumed. Actual session retries, RAW/YUV and device evidence remain pending.
   - Depends: F09,F10.
   - Work: Attempt ordered supported combos on target, each with timeout, release; separate OEM extensions.
-  - Acceptance: Poco matrix configured/failed, stall and fps measured; no guessed RAW10/12.
+  - Acceptance: Per-device matrix configured/failed, stall and fps measured (Poco reference plus other hardware when available); no guessed RAW10/12.
 - [ ] **F12 (P0) RAW16 single capture probe**
   - Depends: F07,F11.
   - Work: Match result/image timestamp, validate stride/phase and metadata; local chart DNG opt-in.
