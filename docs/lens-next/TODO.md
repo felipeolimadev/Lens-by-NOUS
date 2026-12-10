@@ -26,7 +26,7 @@ For each task: record commit, test commands, artifacts, device/OS/driver where r
   - Work: Use distinct applicationId suffix and independent storage; keep DS pinned and avoid loading legacy model classes.
   - Acceptance: Both variants assemble, coexist, legacy app data intact; no production signing changes.
 - [x] **F05 (P0) Isolated CI and experimental prereleases**
-  - Evidence: [run 48633930326](https://github.com/felipeolimadev/Lens-by-NOUS/actions/runs/48633930326), all steps successful; verified package, signature, digest and artifact, no release; branch-only workflow. F04 device acceptance remains open. ADR-016 adds an owner-approved experimental publication gate; validation of the new publish job is pending.
+  - Evidence: [run 48633930326](https://github.com/felipeolimadev/Lens-by-NOUS/actions/runs/48633930326), all steps successful; verified package, signature, digest and artifact, no release; branch-only workflow. F04 device acceptance remains open. ADR-016 adds an owner-approved experimental publication gate; publication verified in run 48641758446 (22.1); ADR-018 unified signing validation is pending in run 48644841005.
   - Depends: F04.
   - Work: Hosted runner unit/lint/assemble; docs-only path filters; manual long jobs; experimental prerelease only on the dedicated branch after all gates; no private token in forks.
   - Acceptance: CI green, artifact SHA, unique non-latest experimental prerelease after validation, no main trigger.
@@ -36,27 +36,27 @@ For each task: record commit, test commands, artifacts, device/OS/driver where r
   - Work: Implement typed frame/metadata/format/timebase/budget interfaces, immutable capture intent and result; document units.
   - Acceptance: Pure JVM tests invalid dimensions/stride, overflow, missing metadata; no android deps.
 - [ ] **F07 (P0) Frame lease and buffer ledger**
-  - Implemented initial ledger/lease with allocation admission, transfer, exactly-once close, scoped synchronous borrowing and 5 tests (including 5,000 seeded operations). Run 48635600758 passed initial tests; JPEG payload ledger connected in F10, physical validation still pending.
+  - Implemented initial ledger/lease with allocation admission, transfer, exactly-once close, scoped synchronous borrowing and 5 tests (including 5,000 seeded operations). Run 48635600758 passed initial tests; JPEG payload ledger connected in F10; one physical JPEG capture reported 4,043,248 bytes peak, 0 retained bytes and 0 active leases after saving. Repeated/failure/RAW tests pending.
   - Depends: F06.
   - Work: One owner, transfer, exactly-once close, leak/peak tracking, cancellation; fake allocator.
   - Acceptance: Fuzz sequences; balanced ledger under failure/cancel, no post-close use.
 - [ ] **F08 (P0) Camera actor and fakes**
-  - Pure session reducer with generation, capture sequence, timeout and switch logic plus five tests. Run 48635600758 passed initial tests. Camera2 actor effect executor implemented for JPEG in F10; latest CI and device lifecycle tests pending.
+  - Pure session reducer with generation, capture sequence, timeout and switch logic plus five tests. Run 48635600758 passed initial tests. Camera2 actor effect executor implemented for JPEG in F10; one physical open/configure/capture/save/preview cycle confirmed by user report; lifecycle stress tests pending.
   - Depends: F06.
   - Work: Serialized state machine with generation token, callbacks, timeout and queue; no main thread blocking.
   - Acceptance: State tests all transitions, stale callbacks release, fake reordered callbacks.
 - [ ] **F09 (P0) Camera2 discovery**
-  - Read-only inventory and user-initiated JSON export implemented, using shared NousButton and NousTheme; no camera opened. Run 48635600758 passed build/lint; physical probe and additional metadata schema coverage pending.
+  - Read-only inventory and user-initiated JSON export implemented, using shared NousButton and NousTheme; no camera opened. Run 48635600758 passed build/lint; user-supplied inventory confirmed advertised RAW16/JPEG/YUV on the reference device; complete session validation and additional metadata schema coverage pending.
   - Depends: F08.
   - Work: Enumerate logical/physical IDs, format maps, keys, ranges, timestamp and orientation; redact identifiers.
   - Acceptance: Device capability JSON schema with absent vs advertised vs tested.
 - [ ] **F10 (P0) Preview + JPEG minimal route**
-  - Implemented JPEG Camera2 session, timestamp matching, MediaStore transaction and NOUS lab UI with exportable shot diagnostics. [Acceptance procedure](evidence/F10-jpeg-probe.md). CI run 48638442697 in progress; physical 20-shot validation pending.
+  - Implemented JPEG Camera2 session, timestamp matching, MediaStore transaction and NOUS lab UI with exportable shot diagnostics. [Acceptance procedure](evidence/F10-jpeg-probe.md). CI runs 48638442697 and 48641758446 succeeded. Physical evidence: user-provided JPEG probe v1, 1/1 saved, 4096x3072 JPEG, 1600x1200 preview, 1213.337538 ms capture-effect-to-save, exact timestamp match, PREVIEW state, no reported failure. APK SHA/version not embedded in report. [Physical evidence summary](evidence/F10-first-physical-jpeg.md). Remaining 19 shots minimum, orientation, lifecycle and independent file inspection pending.
   - Depends: F09.
   - Work: Create session, preview, AE/AF, shutter, correct orientation, save atomically.
   - Acceptance: Physical 20 shots and lifecycle smoke; no model inference.
 - [ ] **F11 (P0) Stream negotiation probe**
-  - Initial pure runtime JPEG planner and five tests added; actual JPEG route now selects advertised sizes from live heap/system memory. No device model or camera ID assumed. Actual session retries, RAW/YUV and device evidence remain pending.
+  - Initial pure runtime JPEG planner and five tests added; actual JPEG route now selects advertised sizes from live heap/system memory. No device model or camera ID assumed. Run 48641758446 passed; first physical JPEG plan selected 4096x3072 with 32 MiB payload budget. Actual session retries, RAW/YUV and multi-device evidence remain pending.
   - Depends: F09,F10.
   - Work: Attempt ordered supported combos on target, each with timeout, release; separate OEM extensions.
   - Acceptance: Per-device matrix configured/failed, stall and fps measured (Poco reference plus other hardware when available); no guessed RAW10/12.
