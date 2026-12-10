@@ -8,6 +8,9 @@ on:
       - 'build.gradle.kts'
       - 'gradle/**'
       - 'tools/sync_design_system.py'
+      - 'tools/release_changelog.py'
+      - 'tools/test_release_changelog.py'
+      - 'CHANGELOG.md'
       - '.github/workflows/lens-next-lab.yml'
   workflow_dispatch:
 permissions:
