@@ -90,7 +90,8 @@ else
   fi
   gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --latest=false --title "$title" --notes-file "$out/notes.md"
 fi
-gh release upload "$tag" "$out/$app.apk" "$out/SHA256SUMS.txt" "$out/build-info.json" "$out/signing.txt" --repo "$GITHUB_REPOSITORY" --clobber
+python3 tools/release_changelog.py "$out" "$tag" "$sha"
+gh release upload "$tag" "$out/$app.apk" "$out/SHA256SUMS.txt" "$out/build-info.json" "$out/signing.txt" "$out/CHANGELOG.md" --repo "$GITHUB_REPOSITORY" --clobber
 gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" -f sha="$sha" -F force=true >/dev/null
 # Metadata is the commit marker. Readers must check APK digest; concurrent reads fail closed.
 gh release upload "$tag" "$out/update.json" --repo "$GITHUB_REPOSITORY" --clobber
