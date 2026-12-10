@@ -33,10 +33,10 @@ enum class TestScenario(val id: String, val title: String, val instruction: Stri
     }
 }
 
-data class TestSlot(val scenario: TestScenario, val attempt: String?, val completed: Boolean, val pending: Boolean)
+data class TestSlot(val scenario: TestScenario, val attempt: String?, val completed: Boolean, val pending: Boolean, val stale: Boolean = false)
 data class TestSessionSnapshot(val slots: List<TestSlot>, val hasDiagnostics: Boolean) {
-    val completed: Int get() = slots.count { it.completed }
-    val allCompleted: Boolean get() = slots.all { it.completed && !it.pending }
+    val completed: Int get() = slots.count { it.completed && !it.stale }
+    val allCompleted: Boolean get() = slots.all { it.completed && !it.pending && !it.stale }
 }
 
 /** The session lives in noBackupFilesDir, not cache or the gallery. Commit markers are written last. */
@@ -93,8 +93,18 @@ class PhotoTestSessionStore(context: Context) {
             val attempt = newAttempt(s)
             val dir = directory(s, attempt)
             try {
-                val provenance = WebPhotoBenchmark.download(s, File(dir, "original.jpg"))
-                writeText(File(dir, "external-source.json"), provenance.toString(2))
+                // A replay keeps byte-identical source and licensing, avoiding network variance.
+                val prior = attempts(s).firstOrNull(::isComplete)
+                    ?.takeIf { File(it, "external-source.json").isFile }
+                if (prior != null) {
+                    atomicWrite(File(dir, "original.jpg")) { out ->
+                        File(prior, "original.jpg").inputStream().use { it.copyTo(out) }
+                    }
+                    writeText(File(dir, "external-source.json"), File(prior, "external-source.json").readText())
+                } else {
+                    val provenance = WebPhotoBenchmark.download(s, File(dir, "original.jpg"))
+                    writeText(File(dir, "external-source.json"), provenance.toString(2))
+                }
                 writeText(File(dir, "captured"), "1")
                 attempt
             } catch (error: Throwable) {
@@ -114,7 +124,10 @@ class PhotoTestSessionStore(context: Context) {
         val newest = dirs.firstOrNull { File(it, "captured").exists() && File(it, "original.jpg").length() > 0 }
         val complete = dirs.firstOrNull(::isComplete)
         val pending = newest != null && !isComplete(newest)
-        TestSlot(s, (newest ?: complete)?.name, complete != null, pending)
+        val stale = complete != null && File(complete, "external-source.json").isFile &&
+            runCatching { JSONObject(File(complete, "capture.json").readText()).optString("pipeline_revision") }
+                .getOrDefault("") != com.nous.camera.core.model.PhotonicPipeline.REVISION
+        TestSlot(s, (newest ?: complete)?.name, complete != null, pending, stale)
     }, diagnosticFile.isFile)
 
     private fun attempts(s: TestScenario): List<File> =
@@ -134,6 +147,11 @@ class PhotoTestSessionStore(context: Context) {
                     atomicWrite(File(dir, "processed.jpg")) { out ->
                         check(result.nativeEnhanced.compress(Bitmap.CompressFormat.JPEG, 95, out))
                     }
+                    result.benchmarkCandidateJpeg?.let { jpeg ->
+                        atomicWrite(File(dir, "candidate-before-gate.jpg")) { it.write(jpeg) }
+                        metadata.put("candidate_preview", "unchecked_router_output_max_side_1024_jpeg_not_final")
+                    }
+                    metadata.put("quality_notes", JSONArray(result.qualityReport.adjustmentNotes))
                     writeText(File(dir, "processing-log.txt"), result.processingLog + "\ntest.scenario=${s.id}\nui.final_intensity_percent=100\n")
                     val captureContext = File(dir, "capture-context.json")
                     if (captureContext.isFile) metadata.put("camera_capture_context", JSONObject(captureContext.readText()))
@@ -167,7 +185,9 @@ class PhotoTestSessionStore(context: Context) {
             check(snapshot().allCompleted) { "Conclua todos os cenários." }
             check(diagnosticFile.isFile) { "Execute o diagnóstico." }
             ZipOutputStream(destination).use { zip ->
-                val manifest = JSONObject().put("schema_version", 2)
+                val manifest = JSONObject().put("schema_version", 3)
+                    .put("pipeline_revision", com.nous.camera.core.model.PhotonicPipeline.REVISION)
+                    .put("candidate_preview_optional", true)
                     .put("app_version", com.nous.camera.BuildConfig.VERSION_NAME)
                     .put("export_epoch_ms", System.currentTimeMillis())
                     .put("scenarios", JSONArray(TestScenario.entries.map { it.id }))
@@ -186,7 +206,8 @@ class PhotoTestSessionStore(context: Context) {
                 add(diagnosticFile, "device-diagnostics.json")
                 for (s in TestScenario.entries) {
                     val dir = attempts(s).first(::isComplete)
-                    for (name in listOf("original.jpg", "processed.jpg", "processing-log.txt", "capture.json")) {
+                    for (name in listOf("original.jpg", "processed.jpg", "processing-log.txt", "capture.json", "candidate-before-gate.jpg")) {
+                        if (!File(dir, name).isFile && name == "candidate-before-gate.jpg") continue
                         add(File(dir, name), "scenarios/${s.id}/$name")
                     }
                 }
