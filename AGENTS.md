@@ -12,6 +12,17 @@ Read [Lens Next index](docs/lens-next/README.md), [PRD](docs/lens-next/01-produc
 
 ---
 
+## Mandatory NOUS Design System contract
+
+The sole visual source of truth is [Design-System-NOUS](https://github.com/felipeolimadev/Design-System-NOUS). The owner's instruction (2026-12-10) supersedes legacy local palette, typography, optical materials, shapes, motion, icons and components. Read its docs/DESIGN.md, docs/COMPONENTS.md, docs/COMPONENT-CONTRIBUTION.md, docs/CONSUMER-AGENTS.md, docs/VALIDATION.md and actual public Kotlin API at the pinned dependency revision; consult current main for contributions.
+
+- Use NousTheme and shared public tokens/components (NousColors, NousSpacing, NousShapes, NousElevation, NousMotion, themed Material typography, NousIcons where available). Use NousGlassHost/NousGlassSurface and shared material policy where appropriate; no direct Haze configuration or duplicated optical engine. The photo/viewfinder must retain faithful colors, and any new contrast/surface requirement belongs in a shared semantic variant when reusable.
+- Search existing public API first; compose or extend an existing shared component when appropriate. If a reusable component or variant is missing, implement it in the Design System repository on a contribution branch, following its normative contribution guide. Include public API, caller-owned state, catalog fixture, real Compose previews, tests, documentation/changelog, accessibility, light/dark, RTL, font scaling, reduced motion/transparency and physical optical validation where relevant. Obtain owner visual approval before merging/releasing visual changes. Do not create local copies of reusable controls.
+- Lens owns product-specific compositions (camera preview, capture overlay, histogram content, photo comparison and gallery arrangements), camera/session logic, navigation, persistence and localization. Compose these using shared primitives; no camera business logic in the library. A generic reusable control within them belongs upstream.
+- After approved publication, verify the actual successful Design System main publication, Maven metadata and source SHA; synchronize the committed gradle/nous-design-system.lock.json via the established script, then consume com.felipeserver.nous:designsystem at an explicit published version with --refresh-dependencies. Never use vendored components, mavenLocal, composite builds, unpinned versions or stale fallback. If contribution/publication is blocked, record the blocker and proceed with independent engineering; do not silently fork a control.
+- Branch-only non-publishing policy remains mandatory for Lens Next. Design System contribution and publishing follow that repository's owner-approval rules; this does not authorize stable tags or unrelated changes.
+- DESIGN.md in Lens is historical except for compatible product-specific UX constraints. It is not a competing visual system. Read docs/lens-next/10-design-system.md for the integration plan.
+
 ## Historical instructions for the legacy variant (do not apply its pipeline mandates to Lens Next)
 
 # AGENTS.md: Guia Mestre para Agentes no NOUS-Camera
