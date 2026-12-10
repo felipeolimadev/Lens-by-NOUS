@@ -2,6 +2,7 @@ package com.nous.camera.next
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -75,6 +76,10 @@ private fun InventoryRoute() {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) readInventory() else status = InventoryStatus.DENIED
     }
+    val capturePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) context.startActivity(Intent(context,CaptureLabActivity::class.java))
+        else status = InventoryStatus.DENIED
+    }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val data = report
         if (uri != null && data != null && !busy) {
@@ -102,6 +107,11 @@ private fun InventoryRoute() {
             else permission.launch(Manifest.permission.CAMERA)
         },
         onExport = { export.launch("LensNext_CameraInventory.json") },
+        onCapture = {
+            if (ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+                context.startActivity(Intent(context,CaptureLabActivity::class.java))
+            else capturePermission.launch(Manifest.permission.CAMERA)
+        },
     )
 }
 
@@ -112,6 +122,7 @@ internal fun FoundationScreen(
     report: String? = null,
     onRead: () -> Unit = {},
     onExport: () -> Unit = {},
+    onCapture: () -> Unit = {},
 ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -128,6 +139,9 @@ internal fun FoundationScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             NousButton(onClick = onRead, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.inventory_read))
+            }
+            NousButton(onClick = onCapture, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.capture_open))
             }
             val message = when (status) {
                 InventoryStatus.IDLE -> R.string.inventory_idle
