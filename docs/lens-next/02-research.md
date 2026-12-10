@@ -48,3 +48,20 @@ RAW capability não implica todos os formatos, resoluções, combinações ou de
 M0 escrever contratos e backend Camera2 pequeno, baseado em Android público. M1 comparar código legado C++ com implementação simples de referência. M2 avaliar seletivamente blocos Apache de bjzhou (cache, packing, layout, metering, shaders originais comprovados); refazer quando dependências cruzadas/risco > custo. M3 OpenGL ES compute ou render pass, validar Mali e Adreno; Vulkan apenas A/B se justificar. Não adotar um fork integral por padrão; benchmark técnico de 2-3 unidades auditadas antes de decidir. Não introduzir novo framework de ML. 
 ## Lacunas de pesquisa
 Provas de stream e timebase do Poco, origem de recursos MGC, profundidade real dos caminhos GPU, algoritmo específico de render da Apple (não público), distribuição/redistribuição de pesos, compatibilidade de driver, desempenho de ambos PhotonCamera. Nenhum foi testado em hardware nesta fase. Revisitar fontes e pin antes de qualquer importação.
+
+## Additional algorithm and tooling studies
+- [Foi et al. 2008, Practical Poissonian-Gaussian noise modeling](https://pubmed.ncbi.nlm.nih.gov/18784024/): model signal-dependent photon statistics and stationary read noise in RAW, not global JPEG texture. Implement a calibration notebook and use observed exposure/ISO units; test residual error versus actual flats (S05/S12).
+- [Malvar, He, Cutler 2004](https://www.microsoft.com/en-us/research/publication/high-quality-linear-interpolation-for-demosaicing-of-bayer-patterned-color-images/) and [IPOL reproducible review](https://www.ipol.im/pub/art/2011/g_mhcd/): compact 5x5 linear demosaic candidate after bilinear baseline, compare CFA phase, false color, zipper and MTF. Review implementation and any IP obligations before reuse; don't treat paper as blanket license (S06/G07).
+- [Halide](https://halide-lang.org/): algorithm/schedule separation is a useful alternative to hand-optimized C++/GLES if profiling proves maintenance or throughput bottleneck. Do not add dependency before M1 and compare toolchain/size/target support.
+- [Camera ITS functional test catalogue](https://source.android.com/docs/compatibility/cts/camera-its-tests) and [ITS setup](https://source.android.com/docs/compatibility/cts/camera-its): inspiration for scene charts, exposure, timestamp/gyro and stream validation. CTS/ITS checks functional behavior, not competitive image quality; use both functional and perceptual tests. Do not claim device certification.
+- [libultrahdr](https://github.com/google/libultrahdr): candidate reference codec for M6. Pin version, audit license and dependencies, validate gain-map reconstruction against Android specification and SDR decoding. No HDR claim from mere JPEG_R metadata.
+- [Android Performance Analyzer](https://developer.android.com/blog/posts/introducing-android-performance-analyzer-the-next-evolution-in-profiling-for-android): newer profiling tooling; combine CPU/GPU system trace, timing after fence, allocations and thermal. Select tool actually supported by target driver.
+
+## Ranked research experiments
+1. F11/F12: prove RAW + preview session and exact per-frame metadata. No algorithm can compensate for absent sensor access.
+2. S02-S09: reference correct RAW render before neural enhancement. Compare chart measurements rather than JPEG similarity.
+3. T04/T06/T07: alignment and robust fusion with synthetic shifts and holdout HDR+ bursts; compare fixed exposure first, bracket second.
+4. G01-G10: benchmark native full-resolution tiled CPU vs GLES, identical inputs and outputs. Stop if hardware support fails; do not rewrite to Vulkan on speculation.
+5. A02/A04: capture planning with motion, luminance, dynamic range and scene intent. Holdout tests prevent tuning to nine old JPEGs.
+6. Q01-Q07: competitive physical trial; product claims restricted to preregistered observed outcomes.
+7. X01-X06: advanced HDR, SR, optional restoration, only after core stability.
