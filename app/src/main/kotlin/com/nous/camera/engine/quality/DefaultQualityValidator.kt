@@ -5,6 +5,8 @@ import android.os.SystemClock
 import com.nous.camera.core.model.EnhancementPlan
 import com.nous.camera.core.model.FaceRegion
 import com.nous.camera.core.model.ImageDiagnosis
+import com.nous.camera.core.model.OperationType
+import java.util.Locale
 import com.nous.camera.core.model.QualityReport
 import com.nous.camera.core.model.pipeline.QualityValidationOutput
 import com.nous.camera.core.model.pipeline.QualityValidator
@@ -345,57 +347,64 @@ class DefaultQualityValidator(
 
         // --- 2. Face identity lock (biometric face lock) ---
         var faceIdentityOk = true
-        var faceIdentityDelta = 1.0f
         if (hasFaces && onnxFaceIdentityValidator != null) {
             val identityResult = withContext(faceValidationDispatcher) {
                 validateFaceIdentity(originalBitmap, workingBitmap, diagnosis.faces)
             }
             faceIdentityOk = identityResult.first
-            faceIdentityDelta = identityResult.second
             if (!faceIdentityOk) {
                 notes += "Travva biométrica facial: similaridade abaixo do limite, reducao da restauracao facial."
             }
         }
 
-        // --- 3. LF-SSIM (Low Frequency SSIM) on 256x256 proxy ---
+        // Keep LF-SSIM for continuity, but validate intended tone changes with
+        // exposure-compensated spatial/detail metrics, not luminance similarity alone.
         val lfSsim = computeLfSsim(proxyPair.origArgb, proxyPair.candArgb, proxyPair.width, proxyPair.height)
-
-        // --- 4. Perceptual sharpness score (normalized Laplacian variance) ---
+        val metrics = PhotometricQuality.measure(proxyPair.origArgb, proxyPair.candArgb, proxyPair.width, proxyPair.height)
+        val tonal = plan.operations.any { it.type in setOf(
+            OperationType.EXPOSURE_AND_CCM_RECOVERY, OperationType.NIGHT_RESTORATION,
+            OperationType.PORTRAIT_RELIGHT_AND_FILL, OperationType.ADAPTIVE_PHOTO_RETOUCH,
+            OperationType.HIGHLIGHT_AND_SKIN_GUARD, OperationType.RAW_HDR_MERGE,
+        ) }
         val origSharpness = computeSharpnessScore(proxyPair.origArgb, proxyPair.width, proxyPair.height)
         val candSharpness = computeSharpnessScore(proxyPair.candArgb, proxyPair.width, proxyPair.height)
         val sharpnessDelta = candSharpness - origSharpness
-        val sharpnessOk = sharpnessDelta >= -SHARPNESS_HALO_MAX && sharpnessDelta <= SHARPNESS_HALO_MAX
-
-        // --- 5. Composite structural similarity (LF-SSIM replaces raw SSIM) ---
         val structuralSimilarity = lfSsim.coerceIn(0f, 1f)
-
-        val recommendedAlpha = PureQualityChecks.evaluateRecommendedAlpha(
-            ssim = structuralSimilarity,
-            highlightClipDelta = clipDelta,
-        )
-
-        // Apply face-identity penalty if identity drifted
-        var finalAlpha = recommendedAlpha
-        if (!faceIdentityOk) {
-            finalAlpha = (finalAlpha * faceIdentityDelta).coerceIn(0.45f, 1f)
+        val structureOk = metrics.structureOk && (tonal || structuralSimilarity >= LF_SSIM_THRESHOLD)
+        val sharpnessOk = metrics.textureOk && (tonal || abs(sharpnessDelta) <= SHARPNESS_HALO_MAX)
+        val clippingOk = clipDelta <= PureQualityChecks.HIGHLIGHT_CLIP_DELTA_LIMIT &&
+            metrics.channelClipDelta <= 0.025f && metrics.shadowClipDelta <= 0.025f
+        val exposureOp = plan.operations.any {
+            it.type == OperationType.EXPOSURE_AND_CCM_RECOVERY || it.type == OperationType.NIGHT_RESTORATION
         }
-
-        if (finalAlpha < 1f) {
-            notes += "Trava LF-SSIM (${(structuralSimilarity * 100).toInt()}%): intensidade recomendada reduzida para ${(finalAlpha * 100).toInt()}%."
+        val meanDelta = metrics.candidateMean - metrics.sourceMean
+        val exposureOk = when {
+            !exposureOp -> true
+            diagnosis.isIntentionalLowKeyNight -> abs(meanDelta) <= 0.04f
+            metrics.sourceMean < 0.36f -> meanDelta >= min(0.004f, metrics.sourceMean * 0.12f) &&
+                metrics.candidateMean <= 0.57f && meanDelta <= 0.26f
+            metrics.sourceMean > 0.74f -> meanDelta <= -0.003f && metrics.candidateMean >= 0.46f
+            else -> abs(meanDelta) <= 0.20f
         }
-        if (!faceIdentityOk && hasFaces) {
-            notes += "Identidade facial nao preservada, reducao de intensidade facial aplicada."
-        }
-        if (!sharpnessOk) {
-            notes += "Variacao de nitidez fora do intervalo seguro; resultado deve ser rejeitado."
-        }
-        if (notes.isEmpty()) {
-            notes += "Fidelidade estrutural e altas-luzes validadas sem desvios."
-        }
+        val passed = structureOk && sharpnessOk && clippingOk && faceIdentityOk &&
+            exposureOk && metrics.monochromeOk
+        val finalAlpha = if (passed) 1f else 0.5f
+        fun fmt(v: Float) = String.format(Locale.US, "%.5f", v)
+        notes += "metric.lf_ssim=${fmt(structuralSimilarity)}; metric.structure_compensated=${fmt(metrics.structure)}; metric.edge_retention=${fmt(metrics.edgeRetention)}"
+        notes += "metric.detail_ratio=${fmt(metrics.detailRatio)}; metric.flat_noise_excess=${fmt(metrics.flatNoiseExcess)}; metric.sharpness_delta=${fmt(sharpnessDelta)}"
+        notes += "metric.mean_source=${fmt(metrics.sourceMean)}; metric.mean_candidate=${fmt(metrics.candidateMean)}; metric.shadow_clip_delta=${fmt(metrics.shadowClipDelta)}; metric.channel_clip_delta=${fmt(metrics.channelClipDelta)}"
+        notes += "metric.chroma_source=${fmt(metrics.sourceChroma)}; metric.chroma_candidate=${fmt(metrics.candidateChroma)}"
+        if (!structureOk) notes += "reject:structure"
+        if (!sharpnessOk) notes += "reject:detail_or_noise"
+        if (!clippingOk) notes += "reject:clipping"
+        if (!exposureOk) notes += "reject:exposure_direction_or_range"
+        if (!faceIdentityOk) notes += "reject:face_identity"
+        if (!metrics.monochromeOk) notes += "reject:monochrome_color_cast"
+        if (passed) notes += "Fidelidade fotometrica e estrutural validada."
 
         val validationElapsed = SystemClock.elapsedRealtime() - startMs
         val report = QualityReport(
-            passed = structuralSimilarity >= LF_SSIM_THRESHOLD && clipDelta <= PureQualityChecks.HIGHLIGHT_CLIP_DELTA_LIMIT && faceIdentityOk && sharpnessOk,
+            passed = passed,
             structuralSimilarity = structuralSimilarity,
             highlightClipDelta = clipDelta,
             skinHueLocked = hasFaces,
@@ -565,7 +574,7 @@ class DefaultQualityValidator(
         for (i in argb.indices) {
             luma[i] = PurePixelMetrics.rec709Luminance(argb[i])
         }
-        return PurePixelMetrics.computeNormalizedLaplacianVariance(luma, width, height, 0f)
+        return PurePixelMetrics.computeNormalizedLaplacianVariance(luma, width, height, luma.average().toFloat())
     }
 
     /**
