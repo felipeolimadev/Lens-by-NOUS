@@ -64,6 +64,7 @@ fun PhotoTestSessionScreen(
     var retake by remember { mutableStateOf<TestScenario?>(null) }
     var confirmReset by remember { mutableStateOf(false) }
     var confirmExport by remember { mutableStateOf(false) }
+    var confirmBenchmark by remember { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { snapshot = store.snapshot() }
 
@@ -81,6 +82,35 @@ fun PhotoTestSessionScreen(
         } finally {
             busy = false
         }
+    }
+
+    suspend fun runBenchmark() {
+        busy = true
+        val failures = mutableListOf<String>()
+        try {
+            val remaining = store.snapshot().slots.filter { !it.completed || it.pending }
+            for ((index, item) in remaining.withIndex()) {
+                val attempt = item.attempt
+                if (item.pending && attempt != null && !store.isImported(item.scenario, attempt)) {
+                    failures += item.scenario.title + ": captura real pendente"
+                    continue
+                }
+                message = "${index + 1}/${remaining.size} · ${item.scenario.title} · baixando e revelando…"
+                try {
+                    container.runWebPhotoBenchmark(item.scenario)
+                    snapshot = store.snapshot()
+                } catch (c: CancellationException) { throw c }
+                catch (e: Exception) {
+                    failures += item.scenario.title + ": " + (e.message ?: e.javaClass.simpleName)
+                    snapshot = store.snapshot()
+                }
+            }
+            if (snapshot.allCompleted) {
+                diagnose()
+            } else {
+                message = "Amostras preservadas. Tente novamente para continuar. " + failures.joinToString("; ")
+            }
+        } finally { busy = false }
     }
 
     // Automatically collect once after the last successful sample; retry remains explicit.
@@ -118,8 +148,16 @@ fun PhotoTestSessionScreen(
                 Text("${snapshot.completed} de ${snapshot.slots.size} cenários concluídos", style = MaterialTheme.typography.titleLarge)
                 LinearProgressIndicator(progress = { snapshot.completed.toFloat() / snapshot.slots.size },
                     modifier = Modifier.fillMaxWidth().padding(vertical = spacing.s2))
-                Text("Use a câmera do Lens. As amostras e resultados ficam salvos localmente, mesmo após fechar o app. Complete todos os cenários; a revelação de teste usa 100% do resultado seguro do Auto.",
+                Text("Use a câmera do Lens ou baixe amostras abertas para preencher os cenários. Os resultados ficam salvos localmente. A revelação usa 100% da saída segura do Auto.",
                     style = MaterialTheme.typography.bodyMedium)
+                Button(onClick = { confirmBenchmark = true },
+                    enabled = !snapshot.allCompleted && !busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("Baixar e executar testes automáticos")
+                }
+                Text("Amostras da internet testam a revelação, não a captura física, RAW ou sensores do Poco. Créditos e licenças acompanham o ZIP.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Text("As fotos originais podem conter EXIF pessoal. Só compartilhe o ZIP se concordar com o conteúdo.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -129,7 +167,7 @@ fun PhotoTestSessionScreen(
                         Text(item.scenario.title, style = MaterialTheme.typography.titleMedium)
                         Text(item.scenario.instruction, style = MaterialTheme.typography.bodyMedium)
                         Text(when {
-                            item.pending -> "Capturada · revelação pendente"
+                            item.pending -> "Amostra salva · revelação pendente"
                             item.completed -> "Concluído · armazenado no aparelho"
                             else -> "Pendente"
                         }, style = MaterialTheme.typography.labelMedium)
@@ -180,6 +218,13 @@ fun PhotoTestSessionScreen(
             confirmButton = { TextButton(onClick = { retake = null; start(scenario) }) { Text("Refazer") } },
             dismissButton = { TextButton(onClick = { retake = null }) { Text("Cancelar") } })
     }
+    if (confirmBenchmark) AlertDialog(
+        onDismissRequest = { confirmBenchmark = false },
+        title = { Text("Executar benchmark automático?") },
+        text = { Text("Baixa até nove JPEGs do Wikimedia Commons e revela um por vez neste aparelho. Amostras concluídas são mantidas. Use Wi-Fi; nenhum dado é enviado. Se sair da tela, execute novamente para retomar.") },
+        confirmButton = { TextButton(onClick = { confirmBenchmark = false; scope.launch { runBenchmark() } }) { Text("Executar") } },
+        dismissButton = { TextButton(onClick = { confirmBenchmark = false }) { Text("Cancelar") } },
+    )
     if (confirmReset) AlertDialog(onDismissRequest = { confirmReset = false }, title = { Text("Limpar sessão?") },
         text = { Text("Remove apenas as amostras privadas desta sessão. Não remove fotos da galeria, modelos ou preferências.") },
         confirmButton = { TextButton(onClick = {
