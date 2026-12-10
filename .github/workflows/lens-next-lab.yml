@@ -144,6 +144,12 @@ jobs:
       group: nous-publication-${{ github.repository }}
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: tools/nous_signing.py
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.lab.outputs.apk_id }}
@@ -187,11 +193,16 @@ jobs:
           mkdir -p "$out"
           cp "$apk" "$out/$filename"
           cp "$meta/design-system.json" "$out/design-system.json"
-          "$apksigner" verify --print-certs "$apk" > "$out/signing.txt"
           expected_signer="$(cat "$meta/signer-sha256.txt")"
-          [[ "$expected_signer" =~ ^[0-9a-f]{64}$ ]]
-          actual_signer="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$out/signing.txt" | tr 'A-F' 'a-f')"
-          [[ "$actual_signer" == "$expected_signer" ]]
+          if [[ ! "$expected_signer" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Missing or invalid verified NOUS certificate fingerprint"
+            exit 1
+          fi
+          # Reuse the exact verifier that passed in lab. No private key or
+          # signing passwords are needed here; only the verified public digest.
+          NOUS_SIGNING_SHA256="$expected_signer" python3 tools/nous_signing.py verify "$apk" "$apksigner"
+          "$apksigner" verify --verbose --print-certs "$apk" > "$out/signing.txt"
+          echo "APK signature matched the NOUS fingerprint validated in lab."
           (cd "$out" && sha256sum "$filename" > SHA256SUMS.txt)
           jq -n --arg sha "$GITHUB_SHA" --arg apk "$filename" --arg digest "$EXPECTED_DIGEST" \
             --arg run "$GITHUB_RUN_ID" --arg number "$GITHUB_RUN_NUMBER" --arg attempt "$BUILD_ATTEMPT" --arg signer "$expected_signer" \
