@@ -18,7 +18,9 @@ internal object SafeTonalCurve {
         // Overexposure: compress the bright end without claiming recovered detail.
         val requestedGain = if (brighten) 1f + 2.4f * s * (1f-y) * (1f-y)
             else 1f - 0.24f * s * y * y
-        val gain = requestedGain.coerceAtMost(255f / peak)
+        // Do not create new saturated channels; leave a smooth headroom margin.
+        val headroom = if (peak >= 249) 1f else 1f + 0.8f * (249f - peak) / peak
+        val gain = if (brighten) requestedGain.coerceAtMost(headroom) else requestedGain
         fun channel(v: Int) = (v * gain).roundToInt().coerceIn(0, 255)
         return (pixel and -0x1000000) or (channel(r) shl 16) or (channel(g) shl 8) or channel(b)
     }
