@@ -1,3 +1,19 @@
+# Lens Next branch instructions (normative)
+
+This branch, `lens-next/raw-first`, starts the new acquisition-first engine. The legacy code remains only as a baseline and migration reference. **The instructions in this section supersede contradictory legacy pipeline instructions below for all new-engine work.**
+
+Read [Lens Next index](docs/lens-next/README.md), [PRD](docs/lens-next/01-product-requirements.md), [architecture](docs/lens-next/03-architecture.md), [roadmap](docs/lens-next/08-roadmap.md), [TODO](docs/lens-next/TODO.md), and [decisions](docs/lens-next/09-decisions.md) before modifying code. For the relevant workstream read capture, imaging, validation, research and licenses/risk documents.
+
+- Do not change main, shared infrastructure, signing credentials, existing releases, or user data. No automatic publishing from this branch. Keep legacy build intact until migration is explicitly approved. Create isolated next debug variant first; new work does not depend on legacy ImageAnalyzer/DecisionEngine/ModelRouter.
+- First complete M0, using public Camera2 APIs and physical probe evidence. Do not start neural model integration, whole upstream fork, GPU rewrite or advanced temporal fusion before prerequisite evidence. No private vendor keys, root or unverified RAW formats.
+- Use branch-local task IDs and gates. Every task needs actual test results, source provenance, validation and rollback. Document blockers; no invented measurements, no claiming emulator equals physical camera. Production license gate is mandatory; do not copy GPL code or unverified MGC assets.
+- Core is RAW-first (single-frame is valid), bounded ownership, CPU reference, selective GPU after parity, same-shutter fallback. Offline and non-generative. Old Zero-DCE/ML directives are historical, not requirements for Lens Next.
+- UI/UX, accessibility, Design System, privacy, security, test and context-optimization rules from legacy below remain applicable unless explicitly superseded by the new docs. Read DESIGN.md for UI only; PLAN.md legacy is historical. New documents take precedence over old engine/roadmap sections.
+
+---
+
+## Historical instructions for the legacy variant (do not apply its pipeline mandates to Lens Next)
+
 # AGENTS.md: Guia Mestre para Agentes no NOUS-Camera
 
 ## Seleção de executores
