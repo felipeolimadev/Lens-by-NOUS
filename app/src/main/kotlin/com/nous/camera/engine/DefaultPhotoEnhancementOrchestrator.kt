@@ -81,7 +81,6 @@ class DefaultPhotoEnhancementOrchestrator(
 
         var ownedRawBitmap: Bitmap? = null
         var ownedRawPreview: Bitmap? = null
-        var routerOutput: com.nous.camera.core.model.pipeline.RouterOutput? = null
         var validation: com.nous.camera.core.model.pipeline.QualityValidationOutput? = null
         try {
             val rawResult = if (
@@ -142,7 +141,6 @@ class DefaultPhotoEnhancementOrchestrator(
                 diagnosis = analyzedDiagnosis,
                 plan = plan,
             )
-            routerOutput = currentRouterOutput
 
             onStageChanged(ProcessingStage.VALIDATING)
             val activeAccelerator = listOfNotNull(
@@ -185,7 +183,7 @@ class DefaultPhotoEnhancementOrchestrator(
                 if (passes(first)) {
                     accepted = first
                     safetyAlpha = 1f
-                } else {
+                } else if (candidateBitmap.width == nativeOriginal.width && candidateBitmap.height == nativeOriginal.height) {
                     // Use the original router output after its deterministic guards, never feed
                     // a previously attenuated trial into the next one.
                     val source = first.validatedBitmap
@@ -286,7 +284,7 @@ class DefaultPhotoEnhancementOrchestrator(
             ownedRawPreview?.let { if (!it.isRecycled) it.recycle() }
             ownedRawBitmap?.let { bitmap ->
                 if (
-                    bitmap !== routerOutput?.enhancedBitmap &&
+                    bitmap !== nativeOriginal &&
                     bitmap !== validation?.validatedBitmap &&
                     !bitmap.isRecycled
                 ) {
