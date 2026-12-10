@@ -48,4 +48,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "NOUS-Camera"
-include(":app")
+// Select exactly one app: legacy remains default; next never configures legacy signing or native dependencies.
+if (providers.gradleProperty("lensNext").orNull == "true") include(":next") else include(":app")
