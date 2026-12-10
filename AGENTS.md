@@ -201,3 +201,7 @@ This owner-authorized policy supersedes conflicting legacy design-system depende
 ## GitHub Actions APK artifacts
 
 Upload each distributable APK as a single raw `.apk` using `actions/upload-artifact@v7` with `archive: false`. Include run number and attempt in its filename. Keep signing verification, checksums and provenance as a separate ZIP; the checksum must refer to the delivered APK's exact filename. Preserve signing, tests and mandatory remote Design System synchronization. Do not create public releases to deliver CI APKs.
+
+## Automated private APK prereleases
+
+After successful main CI compilation, unit tests and lint, publish the verified signed debug APK in a unique `ci-<run>-<attempt>` GitHub prerelease attached to the exact built commit, with SHA256SUMS.txt, signing.txt and build-info.json. Keep the repository private, use the scoped workflow GITHUB_TOKEN, preserve the raw Actions artifact, and never overwrite existing releases, change signing keys, or mark a CI prerelease as stable/latest. Stable releases remain explicitly owner-approved. This policy supersedes only the earlier prohibition on using Releases for CI APK delivery; public releases remain prohibited.
