@@ -547,7 +547,7 @@ fun CameraScreen(
             }
             val expectedCameraId = boundCameraId
             latestJpegCaptureMetadata.set(null)
-            val shouldAttemptRaw = activeLensFacing == CameraLensFacing.BACK &&
+            val shouldAttemptRaw = readyUiState.lensFacing == CameraLensFacing.BACK &&
                 expectedCameraId != null &&
                 RawCaptureSupport.isSceneEligible(readyUiState.liveSceneHint?.profile)
             val (tempFile, contentUri) = try {
@@ -561,7 +561,7 @@ fun CameraScreen(
             viewModel.onCaptureStarted()
             syncTargetRotation()
             val captureRotation = capture.targetRotation
-            val captureLens = activeLensFacing.name
+            val captureLens = readyUiState.lensFacing.name
             val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
             capture.takePicture(
                 outputOptions,
@@ -576,7 +576,7 @@ fun CameraScreen(
                         }
                         val jpegUri = contentUri.toString()
                         val jpegCaptureMetadata = latestJpegCaptureMetadata.getAndSet(null)
-                        if (activeLensFacing != CameraLensFacing.BACK) {
+                        if (readyUiState.lensFacing != CameraLensFacing.BACK) {
                             mainExecutor.execute {
                                 viewModel.onCaptureReset()
                                 currentOnPhotoReady(jpegUri, false)
