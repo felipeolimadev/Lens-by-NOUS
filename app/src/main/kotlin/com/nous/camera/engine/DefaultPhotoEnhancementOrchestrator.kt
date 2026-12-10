@@ -145,7 +145,6 @@ class DefaultPhotoEnhancementOrchestrator(
             routerOutput = currentRouterOutput
 
             onStageChanged(ProcessingStage.VALIDATING)
-            val elapsedBeforeValidation = (SystemClock.elapsedRealtime() - totalStartMs).coerceAtLeast(1L)
             val activeAccelerator = listOfNotNull(
                 rawResult?.acceleratorLabel?.takeIf { analyzedDiagnosis.hasRawBurst },
                 currentRouterOutput.activeAccelerator,
@@ -156,7 +155,7 @@ class DefaultPhotoEnhancementOrchestrator(
             fun release(bitmap: Bitmap?) {
                 if (bitmap != null && bitmap !== nativeOriginal && bitmap !== ownedRawBitmap &&
                     bitmap !== currentRouterOutput.enhancedBitmap && !bitmap.isRecycled) bitmap.recycle()
-                candidates.remove(bitmap)
+                if (bitmap != null) candidates.remove(bitmap)
             }
             var latestReport: com.nous.camera.core.model.QualityReport? = null
             var accepted: QualityValidationOutput? = null
@@ -182,7 +181,7 @@ class DefaultPhotoEnhancementOrchestrator(
             val fallbackOperation = plan.operations.firstOrNull { it.type in exposureTypes }
             val finalBitmap: Bitmap
             try {
-                val first = evaluate(candidateBitmap, "neural_1.0", plan, activeAccelerator)
+                val first = evaluate(candidateBitmap, "router_1.0", plan, activeAccelerator)
                 if (passes(first)) {
                     accepted = first
                     safetyAlpha = 1f
@@ -209,7 +208,7 @@ class DefaultPhotoEnhancementOrchestrator(
                 if (accepted == null && fallbackOperation != null && !analyzedDiagnosis.hasRawBurst &&
                     !analyzedDiagnosis.isIntentionalLowKeyNight &&
                     (analyzedDiagnosis.meanLuminance < 0.36f || analyzedDiagnosis.meanLuminance > 0.74f)) {
-                    val fallbackPlan = plan.copy(operations = listOf(fallbackOperation))
+                    val fallbackPlan = plan.copy(operations = listOf(fallbackOperation), isAlreadyBalanced = false)
                     for (strength in listOf(0.65f, 0.35f, 0.18f)) {
                         val trial = makeTonalFallback(nativeOriginal, strength, analyzedDiagnosis.meanLuminance < 0.36f)
                         val checked = evaluate(trial, "tonal_$strength", fallbackPlan, "Validated photometric curve")
@@ -238,7 +237,7 @@ class DefaultPhotoEnhancementOrchestrator(
                     recommendedAlpha = safetyAlpha,
                     adjustmentNotes = trialNotes + when {
                         reverted -> listOf("Nenhuma correcao validada; original preservado.")
-                        fallbackSelected -> listOf("Candidato neural rejeitado; curva fotometrica validada aplicada. Intensidade indica forca da curva.")
+                        fallbackSelected -> listOf("Candidato do roteador rejeitado; curva fotometrica validada aplicada. Intensidade indica forca da curva.")
                         safetyAlpha < 0.999f -> listOf("Maior intensidade aprovada na grade de tentativas: $safetyAlpha.")
                         else -> emptyList()
                     },
