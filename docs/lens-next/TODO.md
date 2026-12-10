@@ -36,21 +36,22 @@ For each task: record commit, test commands, artifacts, device/OS/driver where r
   - Work: Implement typed frame/metadata/format/timebase/budget interfaces, immutable capture intent and result; document units.
   - Acceptance: Pure JVM tests invalid dimensions/stride, overflow, missing metadata; no android deps.
 - [ ] **F07 (P0) Frame lease and buffer ledger**
-  - Implemented initial ledger/lease with allocation admission, transfer, exactly-once close, scoped synchronous borrowing and 5 tests (including 5,000 seeded operations). Awaiting new CI and physical buffer integration.
+  - Implemented initial ledger/lease with allocation admission, transfer, exactly-once close, scoped synchronous borrowing and 5 tests (including 5,000 seeded operations). Run 48635600758 passed initial tests; JPEG payload ledger connected in F10, physical validation still pending.
   - Depends: F06.
   - Work: One owner, transfer, exactly-once close, leak/peak tracking, cancellation; fake allocator.
   - Acceptance: Fuzz sequences; balanced ledger under failure/cancel, no post-close use.
 - [ ] **F08 (P0) Camera actor and fakes**
-  - Pure session reducer with generation, capture sequence, timeout and switch logic plus five tests. Actual serialized Android effect executor and callback resource handling pending.
+  - Pure session reducer with generation, capture sequence, timeout and switch logic plus five tests. Run 48635600758 passed initial tests. Camera2 actor effect executor implemented for JPEG in F10; latest CI and device lifecycle tests pending.
   - Depends: F06.
   - Work: Serialized state machine with generation token, callbacks, timeout and queue; no main thread blocking.
   - Acceptance: State tests all transitions, stale callbacks release, fake reordered callbacks.
 - [ ] **F09 (P0) Camera2 discovery**
-  - Read-only inventory and user-initiated JSON export implemented, using shared NousButton and NousTheme; no camera opened. CI, physical probe and additional metadata schema coverage pending.
+  - Read-only inventory and user-initiated JSON export implemented, using shared NousButton and NousTheme; no camera opened. Run 48635600758 passed build/lint; physical probe and additional metadata schema coverage pending.
   - Depends: F08.
   - Work: Enumerate logical/physical IDs, format maps, keys, ranges, timestamp and orientation; redact identifiers.
   - Acceptance: Device capability JSON schema with absent vs advertised vs tested.
 - [ ] **F10 (P0) Preview + JPEG minimal route**
+  - Implemented JPEG Camera2 session, timestamp matching, MediaStore transaction and NOUS lab UI with exportable shot diagnostics. [Acceptance procedure](evidence/F10-jpeg-probe.md). CI run 48638442697 in progress; physical 20-shot validation pending.
   - Depends: F09.
   - Work: Create session, preview, AE/AF, shutter, correct orientation, save atomically.
   - Acceptance: Physical 20 shots and lifecycle smoke; no model inference.
@@ -363,4 +364,4 @@ For each task: record commit, test commands, artifacts, device/OS/driver where r
 
 ## Progress
 
-82 tasks planned; F01/F05 accepted; F03/F04/F06/F07/F08/F09 in progress, not accepted. 80 tasks open (including work in progress). Planning docs are not completion of engineering gates. Update this tracker after each reviewed implementation. Use the roadmap and decision log; add tasks when evidence requires, never silently change acceptance criteria.
+82 tasks planned; F01/F05 accepted; F03/F04/F06/F07/F08/F09/F10 in progress, not accepted. 80 tasks open (including work in progress). Planning docs are not completion of engineering gates. Update this tracker after each reviewed implementation. Use the roadmap and decision log; add tasks when evidence requires, never silently change acceptance criteria.
