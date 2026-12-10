@@ -1,0 +1,133 @@
+name: Lens Photonic P2 Exposure Optimization
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/exposure-p2.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lens-exposure-p2-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile exact P1 pure metrics
+        run: |
+          curl --fail --silent --show-error --location --retry 3 https://github.com/JetBrains/kotlin/releases/download/v1.9.24/kotlin-compiler-1.9.24.zip -o "$RUNNER_TEMP/kotlin.zip"
+          unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/lens-kotlin"
+          mkdir -p harness
+          "$RUNNER_TEMP/lens-kotlin/kotlinc/bin/kotlinc" app/src/main/kotlin/com/nous/camera/engine/quality/PhotometricQuality.kt tools/ExposureGateJvm.kt -include-runtime -d harness/p1-gate.jar
+          sha256sum app/src/main/kotlin/com/nous/camera/engine/quality/PhotometricQuality.kt tools/ExposureGateJvm.kt > harness/sources.sha256
+      - run: pip install 'numpy==1.26.4' 'Pillow==11.1.0' 'scipy==1.15.2' 'scikit-image==0.25.2'
+      - name: Smoke test binary harness and renderer
+        run: |
+          python -m py_compile tools/run_exposure_p2.py tools/summarize_exposure_p2.py
+          PYTHONPATH=tools python - <<'PY'
+          import numpy as np
+          from pathlib import Path
+          from run_exposure_p2 import Gate, safe_tone, render_native, blend_and_guard, u8
+          x = np.linspace(.1,.3,32*32,dtype=np.float32).reshape(32,32)
+          a = np.repeat(x[...,None],3,axis=2)
+          g = Gate(Path("harness/p1-gate.jar"))
+          try:
+              identity = g.measure(a,a)
+              assert identity["structure_ok"] and identity["texture_ok"] and identity["color_ok"]
+              assert identity["candidate_mean"] == identity["source_mean"]
+              b = safe_tone(a,.65,True)
+              assert g.measure(a,b)["candidate_mean"] > identity["source_mean"]
+              rendered = render_native(u8(a),a,b,1.)
+              assert rendered.shape == a.shape
+              assert np.array_equal(blend_and_guard(u8(a),rendered,0),u8(a))
+          finally:
+              g.close()
+          PY
+      - name: Prepare same 15 samples
+        run: python tools/run_exposure_benchmark.py --prepare
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p2-prepared
+          path: |
+            corpus/
+            harness/
+          retention-days: 7
+          if-no-files-found: error
+  compare:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        model: [liteie, sci_medium, hvi_sice, hvi_generalization, darkir_m, safe_tone]
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: p2-prepared
+          path: prepared
+      - name: Install pinned CPU runtimes
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.5.1'
+          python -m pip install 'numpy==1.26.4' 'Pillow==11.1.0' 'scipy==1.15.2' 'scikit-image==0.25.2' 'onnxruntime==1.20.1' 'safetensors==0.5.3' 'huggingface_hub==0.29.3' 'einops==0.8.1'
+      - name: Evaluate six strengths and three noise modes
+        run: python tools/run_exposure_p2.py --model "${{ matrix.model }}" --corpus prepared/corpus --jar prepared/harness/p1-gate.jar --out results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-${{ matrix.model }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: warn
+  report:
+    if: always()
+    needs: [prepare, compare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: p2-*
+          path: artifacts
+      - name: Consolidate selected results
+        run: python3 tools/summarize_exposure_p2.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: p2-combined-report
+          path: combined/
+          retention-days: 14
+          if-no-files-found: warn
