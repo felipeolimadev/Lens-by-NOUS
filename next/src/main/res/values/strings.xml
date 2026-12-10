@@ -5,4 +5,13 @@
     <string name="lab_status">M0 · Fundação</string>
     <string name="lab_description">Aplicativo experimental isolado. Nenhuma captura RAW foi validada neste aparelho.</string>
     <string name="lab_offline">Processamento local. Sem modelos neurais.</string>
+    <string name="inventory_read">Investigar câmeras</string>
+    <string name="inventory_export">Exportar diagnóstico JSON</string>
+    <string name="inventory_idle">O diagnóstico consulta apenas características anunciadas pela API Camera2. Não abre a câmera.</string>
+    <string name="inventory_reading">Consultando características…</string>
+    <string name="inventory_ready">Diagnóstico disponível. Combinações de captura ainda não testadas.</string>
+    <string name="inventory_denied">Permissão de câmera negada. Autorize a consulta ou permita o acesso nas configurações do Android.</string>
+    <string name="inventory_failed">Não foi possível concluir a operação. Tente novamente.</string>
+    <string name="inventory_saved">Diagnóstico exportado.</string>
+    <string name="inventory_count">Câmeras anunciadas: %1$d</string>
 </resources>
