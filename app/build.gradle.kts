@@ -69,7 +69,8 @@ android {
     buildTypes {
         getByName("debug") {
             ndk {
-                abiFilters += "arm64-v8a"
+                // Emulator-only build: regular distributable debug APK remains ARM64.
+                abiFilters += if (providers.environmentVariable("NOUS_PHOTO_BENCHMARK_X86").orNull == "true") "x86_64" else "arm64-v8a"
             }
             if (ciSigningEnabled) {
                 signingConfig = signingConfigs.getByName("ciDebug")
