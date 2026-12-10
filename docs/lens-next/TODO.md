@@ -21,29 +21,32 @@ For each task: record commit, test commands, artifacts, device/OS/driver where r
   - Work: List module, native libs, model assets and consumers; mark retain/isolate/delete from next variant; include actual APK inventory.
   - Acceptance: Dependency graph and asset SHA/license review; no deletes to main.
 - [ ] **F04 (P0) Create isolated next debug variant**
-  - Draft implemented: :next opt-in Gradle graph, com.nous.camera.next, no legacy imaging assets, NousTheme previews; build and co-installation pending.
+  - Draft implemented: :next opt-in Gradle graph, com.nous.camera.next, no legacy imaging assets, NousTheme previews; first CI build succeeded (run 48633930326); physical co-installation and rendered preview pending.
   - Depends: F03.
   - Work: Use distinct applicationId suffix and independent storage; keep DS pinned and avoid loading legacy model classes.
   - Acceptance: Both variants assemble, coexist, legacy app data intact; no production signing changes.
-- [ ] **F05 (P0) Non-publishing CI**
-  - Workflow created: .github/workflows/lens-next-lab.yml; CI evidence pending.
+- [x] **F05 (P0) Non-publishing CI**
+  - Evidence: [run 48633930326](https://github.com/felipeolimadev/Lens-by-NOUS/actions/runs/48633930326), all steps successful; verified package, signature, digest and artifact, no release; branch-only workflow. F04 device acceptance remains open.
   - Depends: F04.
   - Work: Hosted runner unit/lint/assemble; docs-only path filters; manual long jobs; no release or private token in forks.
   - Acceptance: CI green, artifact SHA, no release and no main trigger.
 - [ ] **F06 (P0) Define imaging contracts**
-  - Initial pure Kotlin contracts and six JUnit tests implemented; full metadata contract and test evidence pending.
+  - Initial pure Kotlin contracts and six JUnit tests passed in run 48633930326; full metadata contract remains open.
   - Depends: F02.
   - Work: Implement typed frame/metadata/format/timebase/budget interfaces, immutable capture intent and result; document units.
   - Acceptance: Pure JVM tests invalid dimensions/stride, overflow, missing metadata; no android deps.
 - [ ] **F07 (P0) Frame lease and buffer ledger**
+  - Implemented initial ledger/lease with allocation admission, transfer, exactly-once close, scoped synchronous borrowing and 5 tests (including 5,000 seeded operations). Awaiting new CI and physical buffer integration.
   - Depends: F06.
   - Work: One owner, transfer, exactly-once close, leak/peak tracking, cancellation; fake allocator.
   - Acceptance: Fuzz sequences; balanced ledger under failure/cancel, no post-close use.
 - [ ] **F08 (P0) Camera actor and fakes**
+  - Pure session reducer with generation, capture sequence, timeout and switch logic plus five tests. Actual serialized Android effect executor and callback resource handling pending.
   - Depends: F06.
   - Work: Serialized state machine with generation token, callbacks, timeout and queue; no main thread blocking.
   - Acceptance: State tests all transitions, stale callbacks release, fake reordered callbacks.
 - [ ] **F09 (P0) Camera2 discovery**
+  - Read-only inventory and user-initiated JSON export implemented, using shared NousButton and NousTheme; no camera opened. CI, physical probe and additional metadata schema coverage pending.
   - Depends: F08.
   - Work: Enumerate logical/physical IDs, format maps, keys, ranges, timestamp and orientation; redact identifiers.
   - Acceptance: Device capability JSON schema with absent vs advertised vs tested.
@@ -360,4 +363,4 @@ For each task: record commit, test commands, artifacts, device/OS/driver where r
 
 ## Progress
 
-82 tasks planned; F01 complete; F03/F04/F05/F06 in progress, not accepted. Remaining 77 tasks open. Planning docs are not completion of engineering gates. Update this tracker after each reviewed implementation. Use the roadmap and decision log; add tasks when evidence requires, never silently change acceptance criteria.
+82 tasks planned; F01/F05 accepted; F03/F04/F06/F07/F08/F09 in progress, not accepted. 80 tasks open (including work in progress). Planning docs are not completion of engineering gates. Update this tracker after each reviewed implementation. Use the roadmap and decision log; add tasks when evidence requires, never silently change acceptance criteria.
