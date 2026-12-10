@@ -88,7 +88,7 @@ fun PhotoTestSessionScreen(
         busy = true
         val failures = mutableListOf<String>()
         try {
-            val remaining = store.snapshot().slots.filter { !it.completed || it.pending }
+            val remaining = store.snapshot().slots.filter { !it.completed || it.pending || it.stale }
             for ((index, item) in remaining.withIndex()) {
                 val attempt = item.attempt
                 if (item.pending && attempt != null && !store.isImported(item.scenario, attempt)) {
@@ -152,7 +152,7 @@ fun PhotoTestSessionScreen(
                     style = MaterialTheme.typography.bodyMedium)
                 Button(onClick = { confirmBenchmark = true },
                     enabled = !snapshot.allCompleted && !busy, modifier = Modifier.fillMaxWidth()) {
-                    Text("Baixar e executar testes automáticos")
+                    Text(if (snapshot.slots.any { it.stale }) "Reprocessar as mesmas amostras" else "Baixar e executar testes automáticos")
                 }
                 Text("Amostras da internet testam a revelação, não a captura física, RAW ou sensores do Poco. Créditos e licenças acompanham o ZIP.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -168,6 +168,7 @@ fun PhotoTestSessionScreen(
                         Text(item.scenario.instruction, style = MaterialTheme.typography.bodyMedium)
                         Text(when {
                             item.pending -> "Amostra salva · revelação pendente"
+                            item.stale -> "Revelação anterior salva · reprocessamento necessário"
                             item.completed -> "Concluído · armazenado no aparelho"
                             else -> "Pendente"
                         }, style = MaterialTheme.typography.labelMedium)
@@ -221,7 +222,7 @@ fun PhotoTestSessionScreen(
     if (confirmBenchmark) AlertDialog(
         onDismissRequest = { confirmBenchmark = false },
         title = { Text("Executar benchmark automático?") },
-        text = { Text("Baixa até nove JPEGs do Wikimedia Commons e revela um por vez neste aparelho. Amostras concluídas são mantidas. Use Wi-Fi; nenhum dado é enviado. Se sair da tela, execute novamente para retomar.") },
+        text = { Text("Usa os JPEGs salvos, ou baixa os que faltam, e revela um por vez neste aparelho. Amostras da revisão anterior permanecem até a nova revelação ser salva. Use Wi-Fi; nenhum dado é enviado. Se sair da tela, execute novamente para retomar.") },
         confirmButton = { TextButton(onClick = { confirmBenchmark = false; scope.launch { runBenchmark() } }) { Text("Executar") } },
         dismissButton = { TextButton(onClick = { confirmBenchmark = false }) { Text("Cancelar") } },
     )
@@ -232,7 +233,7 @@ fun PhotoTestSessionScreen(
             scope.launch { try { store.reset(); snapshot = store.snapshot(); message = null } finally { busy = false } }
         }) { Text("Limpar") } }, dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancelar") } })
     if (confirmExport) AlertDialog(onDismissRequest = { confirmExport = false }, title = { Text("Exportar fotos e diagnóstico?") },
-        text = { Text("O ZIP contém as fotos originais, resultados e dados técnicos do aparelho. Revise o conteúdo antes de compartilhar. Nenhum envio automático será feito.") },
+        text = { Text("O ZIP contém fotos originais, resultados, candidatos de teste antes da validação e dados técnicos do aparelho. Revise o conteúdo antes de compartilhar. Nenhum envio automático será feito.") },
         confirmButton = { TextButton(onClick = { confirmExport = false; try { exporter.launch("Lens_Test_Session.zip") } catch (_: Exception) { message = "Seletor de arquivos indisponível." } }) { Text("Salvar ZIP") } },
         dismissButton = { TextButton(onClick = { confirmExport = false }) { Text("Cancelar") } })
 }
