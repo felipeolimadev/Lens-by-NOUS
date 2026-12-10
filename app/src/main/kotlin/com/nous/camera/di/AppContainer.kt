@@ -295,10 +295,29 @@ class AppContainer(context: Context) {
             diagnosticExporter = processingDiagnosticExporter,
             recordDiagnostic = { uri, imported, result, raw -> diagnosticHistory.record(uri, imported, result, raw) },
             persistTestResult = if (testScenario != null && testAttempt != null) ({ uri, result, raw ->
-                val metadata = diagnosticHistory.record(uri, false, result, raw)
+                val metadata = diagnosticHistory.record(uri, isImported, result, raw)
                 photoTestSession.complete(com.nous.camera.feature.tests.TestScenario.fromId(testScenario), testAttempt, result, metadata)
             }) else null,
         )
+    }
+
+    /** Same JPEG reveal pipeline as RevealViewModel; no simulated RAW or camera EXIF. */
+    suspend fun runWebPhotoBenchmark(scenario: com.nous.camera.feature.tests.TestScenario) {
+        val attempt = photoTestSession.importBenchmark(scenario)
+        val uri = android.net.Uri.parse(photoTestSession.source(scenario, attempt))
+        val buffers = mediaLoader.loadPhoto(uri)
+        var result: com.nous.camera.core.model.EnhancementResult? = null
+        try {
+            val output = orchestrator.enhance(buffers.nativeBitmap, buffers.previewBitmap)
+            result = output
+            val metadata = diagnosticHistory.record(uri, true, output, null)
+            photoTestSession.complete(scenario, attempt, output, metadata)
+        } finally {
+            // The batch owns these bitmaps; unlike the reveal screen, nothing displays them.
+            val owned = listOfNotNull(buffers.nativeBitmap, buffers.previewBitmap,
+                result?.nativeOriginal, result?.nativeEnhanced, result?.originalPreview, result?.enhancedPreview)
+            owned.distinct().forEach { if (!it.isRecycled) it.recycle() }
+        }
     }
 
     fun rollViewModelFactory(): ViewModelProvider.Factory = singleFactory {
