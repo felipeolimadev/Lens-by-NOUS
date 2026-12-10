@@ -31,7 +31,12 @@ object PointAndShootPolicy {
         val subjectBacklit = mask != null && mask.subjectLuminance < 0.38f &&
             mask.backgroundLuminance - mask.subjectLuminance > 0.20f
         val backlit = faceBacklit || subjectBacklit
-        val lowKey = diagnosis.isIntentionalLowKeyNight
+        // An adequately lit portrait against a deliberately dark backdrop is
+        // not automatically underexposed just because its whole-frame mean is low.
+        val litPortraitOnDarkBackground = face != null && face >= 0.44f &&
+            diagnosis.backgroundLuminance < face - 0.14f && diagnosis.meanLuminance < 0.34f &&
+            diagnosis.contrastSpan >= 0.55f
+        val lowKey = diagnosis.isIntentionalLowKeyNight || litPortraitOnDarkBackground
         val noisy = diagnosis.noiseEstimate >= 0.020f
         val under = diagnosis.meanLuminance < 0.36f && (diagnosis.p95Luminance < 0.82f ||
             (diagnosis.p05Luminance > 0.018f && diagnosis.shadowClipRatio < 0.25f))
