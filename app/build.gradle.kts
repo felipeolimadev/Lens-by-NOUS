@@ -40,6 +40,9 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++20", "-O3")
+                providers.environmentVariable("NOUS_CCACHE").orNull?.let { launcher ->
+                    arguments += listOf("-DCMAKE_CXX_COMPILER_LAUNCHER=$launcher", "-DCMAKE_C_COMPILER_LAUNCHER=$launcher")
+                }
             }
         }
     }

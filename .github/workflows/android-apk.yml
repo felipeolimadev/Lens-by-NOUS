@@ -18,12 +18,13 @@ on:
 permissions:
   contents: write
   packages: read
+  actions: read
 concurrency:
   group: nous-apk-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'automatic' }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 jobs:
   pipeline:
-    uses: felipeolimadev/NOUS-Build-Infrastructure/.github/workflows/lens-pipeline.yml@5b63250c67c5a12927d1b64fec952a3e3d755262
+    uses: felipeolimadev/NOUS-Build-Infrastructure/.github/workflows/lens-pipeline.yml@5ad7f870d023ac2eca13feaaa70a3ab0e61f95e9
     with:
       profile: ${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'fast' }}
       sync: ${{ github.event_name == 'workflow_dispatch' && inputs.sync || false }}
