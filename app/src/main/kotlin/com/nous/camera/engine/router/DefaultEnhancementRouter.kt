@@ -8,6 +8,7 @@ import com.nous.camera.core.model.OperationType
 import com.nous.camera.core.model.pipeline.EnhancementRouter
 import com.nous.camera.core.model.pipeline.RouterOutput
 import android.os.SystemClock
+import com.nous.camera.engine.decision.PointAndShootPolicy
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -94,7 +95,7 @@ class DefaultEnhancementRouter(
                         } else "skipped"
                     }
                     OperationType.EXPOSURE_AND_CCM_RECOVERY ->
-                        tone(op.strength, diagnosis.meanLuminance > 0.74f)
+                        tone(op.strength, PointAndShootPolicy.shouldReduceExposure(diagnosis))
                     OperationType.PORTRAIT_RELIGHT_AND_FILL -> {
                         if (diagnosis.faces.isEmpty() && diagnosis.subjectMask == null) "skipped"
                         else {
