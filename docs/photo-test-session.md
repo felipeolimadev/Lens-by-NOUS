@@ -50,3 +50,32 @@ do ZIP incompleto. Build completo e testes reais no Poco ainda necessários. Use
 e instalação de atualização sem limpar dados. Para validar, capture uma amostra, feche e
 reabra, confira o resultado e retome uma revelação pendente; complete os cenários, confira
 o relatório e a integridade do ZIP e confirme que refazer mantém a anterior até conclusão.
+
+## Benchmark automático com imagens públicas (schema 2)
+
+Na Sessão de testes, selecione **Baixar e executar testes automáticos**. O corpus
+Wikimedia Commons v1 preenche os cenários incompletos, uma imagem de cada vez,
+com os mesmos MediaLoader, PhotoEnhancementOrchestrator e QualityGate da revelação
+normal. Não é necessário fotografar nove cenas. O botão não substitui amostras reais
+já concluídas. Capturas reais pendentes devem ser retomadas manualmente.
+
+O catálogo de nove arquivos, autores e licenças está em WebPhotoBenchmark.kt.
+Downloads HTTPS limitados a 20 MiB por amostra e 16 megapixels, com hosts permitidos,
+timeouts e SHA-256 registrado. Algumas amostras usam miniaturas do Wikimedia para
+limitar memória. Os bytes recebidos são mantidos sem recodificação. As amostras
+concluídas persistem; uma amostra web pendente retoma sem baixar novamente.
+O processamento em lote não insere fotos na galeria. O diagnóstico é executado
+após os nove cenários. Nenhuma imagem é enviada automaticamente.
+
+Cada capture.json registra source=imported, benchmark_source (página, autor, licença,
+URL, hash, dimensões e declaração de alterações) e device_camera_capture_tested=false.
+As imagens processadas devem manter a atribuição e licença indicada, inclusive
+ShareAlike quando aplicável. EXIF da fonte, se existente, não representa o Poco.
+Amostras externas não medem o ISP, captura CameraX/Camera2, RAW, OIS ou rotação física.
+Não possuem referência de qualidade ideal emparelhada; avaliação visual e métricas
+internas são usadas. O botão testa processamento real no hardware, não simula captura.
+
+Validação em aparelho: executar, sair e retomar, conferir autoria/hash e conteúdo
+exportado, confirmar que amostras concluídas não são sobrescritas e que a origem
+importada consta nos diagnósticos. O download e processamento em aparelho ainda
+precisam ser validados após o build CI.
