@@ -9,9 +9,16 @@ The Android APK workflow uses GitHub-hosted Ubuntu runners for trusted main push
    repository (including Actions read) and Maven Packages read. A classic PAT with
    repo and read:packages scopes can satisfy both; scope and expire it appropriately.
    Never paste the token into chat. The workflow uses the repository owner as username.
-   Keep ANDROID_CI_KEYSTORE_BASE64 and ANDROID_CI_KEYSTORE_PASSWORD as already configured.
-   Use the original nous-ci-debug key; do not generate a new key for an installed app.
-   If the app was signed with another key, verify compatibility first; do not uninstall.
+   Signing uses the persistent repository secret ANDROID_CI_SIGNING_BUNDLE (JSON fields
+   password and keystore_base64, PKCS12 alias nous-ci-debug), or the legacy pair
+   ANDROID_CI_KEYSTORE_BASE64 and ANDROID_CI_KEYSTORE_PASSWORD. The owner authorized
+   one initial new key. A specifically named initialization push may create the bundle
+   once using the existing authorized PAT if it has secret-management permission.
+   Never overwrite an existing signing secret, commit key material, or automatically
+   generate replacement keys on regular builds. Future APKs must reuse the stored key.
+   If initialization lacks permission, create and store the bundle via authenticated gh CLI.
+   Existing installs signed with a different key require migration; do not uninstall
+   or clear data without the owner's separate authorization.
 2. Allow the workflow's sync job to push a normal lockfile commit on main using
    GITHUB_TOKEN contents:write. Do not bypass branch protections; resolve policy conflicts
    with the repository owner. All other jobs use read-only permissions.
