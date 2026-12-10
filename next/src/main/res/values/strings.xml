@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Lens Next Lab</string>
+    <string name="lab_title">Lens Next</string>
+    <string name="lab_subtitle">Laboratório de captura</string>
+    <string name="lab_status">M0 · Fundação</string>
+    <string name="lab_description">Aplicativo experimental isolado. Nenhuma captura RAW foi validada neste aparelho.</string>
+    <string name="lab_offline">Processamento local. Sem modelos neurais.</string>
+</resources>
