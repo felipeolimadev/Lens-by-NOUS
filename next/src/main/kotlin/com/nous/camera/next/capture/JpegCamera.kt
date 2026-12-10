@@ -28,7 +28,7 @@ internal data class CameraUi(val phase: Phase = Phase.CLOSED, val message: Strin
  */
 internal class JpegCamera(context: Context, private val publish: (CameraUi) -> Unit) {
     private val app = context.applicationContext
-    private val manager = app.getSystemService(CameraManager::class.java)
+    private val manager = checkNotNull(app.getSystemService(CameraManager::class.java))
     private val machine = SessionMachine(8_000_000_000L)
     private var state = SessionState()
     private var desired: SurfaceTexture? = null
@@ -43,7 +43,7 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
     private var rotation = 0
     private var saved = 0
     private var message: String? = null
-    private var disposed = false
+    @Volatile private var disposed = false
     private var pending: FrameLease<Payload>? = null
     private var resultTimestamp: Long? = null
     private var imageTimestamp: Long? = null
@@ -154,9 +154,9 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
         val c = checkNotNull(characteristics)
         val map = checkNotNull(c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP))
         // Cap initial JPEG size to 16 MP; no RAW admission assumption. Prefer matching preview aspect.
-        val jpeg = map.getOutputSizes(ImageFormat.JPEG).filter { it.width.toLong()*it.height <= 16_000_000L }
+        val jpeg = checkNotNull(map.getOutputSizes(ImageFormat.JPEG)).filter { it.width.toLong()*it.height <= 16_000_000L }
             .maxByOrNull { it.width.toLong()*it.height } ?: error("no_bounded_jpeg_size")
-        val preview = map.getOutputSizes(SurfaceTexture::class.java)
+        val preview = checkNotNull(map.getOutputSizes(SurfaceTexture::class.java))
             .filter { it.width.toLong()*it.height <= 2_100_000L }
             .minWithOrNull(compareBy<Size> { abs(it.width.toDouble()/it.height - jpeg.width.toDouble()/jpeg.height) }
                 .thenByDescending { it.width.toLong()*it.height }) ?: error("no_bounded_preview")
