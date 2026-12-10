@@ -180,7 +180,7 @@ fun NousNavDisplay(
                         onResumeCapture = { scenario, attempt ->
                             backStack.add(NousRoute.RevealRoute(
                                 imageUri = appContainer.photoTestSession.source(scenario, attempt),
-                                isImported = false, testScenario = scenario.id, testAttempt = attempt,
+                                isImported = appContainer.photoTestSession.isImported(scenario, attempt), testScenario = scenario.id, testAttempt = attempt,
                             ))
                         },
                     )
