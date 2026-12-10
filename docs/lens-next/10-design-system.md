@@ -35,7 +35,7 @@ Do not assume these examples are existing public APIs. Inventory first. Use Nous
 - Root UI NousTheme; all shared visual foundations from public library; no local hex/token duplication, direct optical tuning or parallel component implementation.
 - Inspect actual Compose previews and device/emulator screenshots for light/dark, bright/dark viewfinder, permission/error/capture/processing states, landscape, RTL, 200% text, TalkBack, keyboard/focus as applicable, reduced motion/transparency and 48dp minimum touch target.
 - Verify no frame pacing degradation from UI effects, no obstruction of camera controls, no preview color transformation caused by UI theme.
-- Commit verified remote dependency lock; build with established sync policy and refreshed dependencies. Keep Lens Next experimental build non-publishing; no stable release, main change or unrelated library edit without authorization.
+- Commit verified remote dependency lock; build with established sync policy and refreshed dependencies. Keep Lens Next experimental builds on the ADR-016 prerelease channel only; no stable release, main change or unrelated library edit without authorization.
 - Document screen-to-component inventory, any upstream contribution and validation evidence. This is mandatory for A07 and every earlier UI task.
 
 No new components implemented or published by this planning document. Their necessity must be established during implementation.
