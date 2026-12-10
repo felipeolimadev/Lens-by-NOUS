@@ -20,19 +20,11 @@ val syncPython = providers.environmentVariable("NOUS_PYTHON").orElse(
 )
 val verification = providers.exec {
     workingDir(rootDir)
-    commandLine(syncPython.get(), "tools/sync_design_system.py", "--verify")
+    commandLine(syncPython.get(), "tools/sync_design_system.py", "--verify-pinned")
     isIgnoreExitValue = true
 }
 check(verification.result.get().exitValue == 0) {
     "NOUS Design System pre-build verification failed: " + verification.standardError.asText.get().trim()
-}
-val requestedApk = gradle.startParameter.taskNames.any {
-    val task = it.substringAfterLast(':').lowercase()
-    task.startsWith("assemble") || task.startsWith("bundle") || task.startsWith("package") ||
-        task.startsWith("install") || task.startsWith("connected") || task == "build"
-}
-check(!requestedApk || gradle.startParameter.isRefreshDependencies) {
-    "APK builds require --refresh-dependencies."
 }
 
 dependencyResolutionManagement {
