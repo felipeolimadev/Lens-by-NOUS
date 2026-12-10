@@ -46,6 +46,7 @@ jobs:
           fi
       - uses: gradle/actions/setup-gradle@v4
         with:
+        cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
           cache-read-only: true
       - name: Retrieve package read credentials only
         uses: bitwarden/sm-action@1238aae8fc64b212641190a9227c8a734ab1a793
