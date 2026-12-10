@@ -260,6 +260,7 @@ class AppContainer(context: Context) {
     }
 
     val photoTestSession by lazy { com.nous.camera.feature.tests.PhotoTestSessionStore(appContext) }
+    internal val exposureBenchmark by lazy { com.nous.camera.feature.tests.ExposureBenchmarkLab(appContext, this) }
 
     fun cameraViewModelFactory(
         testScenario: String? = null,
