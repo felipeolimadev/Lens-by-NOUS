@@ -25,11 +25,11 @@ For each task: record commit, test commands, artifacts, device/OS/driver where r
   - Depends: F03.
   - Work: Use distinct applicationId suffix and independent storage; keep DS pinned and avoid loading legacy model classes.
   - Acceptance: Both variants assemble, coexist, legacy app data intact; no production signing changes.
-- [x] **F05 (P0) Non-publishing CI**
-  - Evidence: [run 48633930326](https://github.com/felipeolimadev/Lens-by-NOUS/actions/runs/48633930326), all steps successful; verified package, signature, digest and artifact, no release; branch-only workflow. F04 device acceptance remains open.
+- [x] **F05 (P0) Isolated CI and experimental prereleases**
+  - Evidence: [run 48633930326](https://github.com/felipeolimadev/Lens-by-NOUS/actions/runs/48633930326), all steps successful; verified package, signature, digest and artifact, no release; branch-only workflow. F04 device acceptance remains open. ADR-016 adds an owner-approved experimental publication gate; validation of the new publish job is pending.
   - Depends: F04.
-  - Work: Hosted runner unit/lint/assemble; docs-only path filters; manual long jobs; no release or private token in forks.
-  - Acceptance: CI green, artifact SHA, no release and no main trigger.
+  - Work: Hosted runner unit/lint/assemble; docs-only path filters; manual long jobs; experimental prerelease only on the dedicated branch after all gates; no private token in forks.
+  - Acceptance: CI green, artifact SHA, unique non-latest experimental prerelease after validation, no main trigger.
 - [ ] **F06 (P0) Define imaging contracts**
   - Initial pure Kotlin contracts and six JUnit tests passed in run 48633930326; full metadata contract remains open.
   - Depends: F02.
