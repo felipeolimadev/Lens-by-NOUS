@@ -1,0 +1,111 @@
+name: Lens Exposure Model Benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/exposure-benchmark.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lens-exposure-benchmark-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'numpy==1.26.4' 'Pillow==11.1.0'
+      - run: python tools/run_exposure_benchmark.py --prepare
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exposure-public-corpus
+          path: corpus/
+          retention-days: 7
+          if-no-files-found: error
+  compare:
+    needs: corpus
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        model: [liteie, sci_medium, iat_lol_v2, iat_exposure, hvi_sice, hvi_generalization, darkir_m]
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: exposure-public-corpus
+          path: corpus
+      - name: Install CPU runtimes
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.5.1'
+          python -m pip install 'numpy==1.26.4' 'Pillow==11.1.0' 'scipy==1.15.2' 'scikit-image==0.25.2' 'onnxruntime==1.20.1' 'safetensors==0.5.3' 'huggingface_hub==0.29.3' 'einops==0.8.1'
+      - name: Evaluate real model
+        run: python tools/run_exposure_benchmark.py --model "${{ matrix.model }}" --out results
+      - name: Export images and metrics (never weights)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exposure-${{ matrix.model }}
+          path: results/
+          retention-days: 14
+          if-no-files-found: warn
+  report:
+    if: always()
+    needs: [corpus, compare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: exposure-*
+          path: artifacts
+      - name: Consolidate outcomes
+        shell: python
+        run: |
+          import json, pathlib, os, statistics
+          reports = {}
+          for path in pathlib.Path("artifacts").glob("*/report.json"):
+              report = json.loads(path.read_text())
+              reports[report["model"]["model"]] = report
+          expected = ["liteie", "sci_medium", "iat_lol_v2", "iat_exposure", "hvi_sice", "hvi_generalization", "darkir_m"]
+          lines = ["## Exposure model CPU screening", "", "| Model | Status | Successful cases | Warm median ms | Synthetic mean PSNR dB | Synthetic mean SSIM |", "|---|---|---:|---:|---:|---:|"]
+          for model in expected:
+              report = reports.get(model, {})
+              rows = [r for r in report.get("results", []) if r["status"] == "ok"]
+              def stat(key, fn):
+                  values = [r[key] for r in rows if r.get(key) is not None]
+                  return f"{fn(values):.3f}" if values else "n/a"
+              lines.append(f"| {model} | {report.get('model',{}).get('status','missing')} | {len(rows)} | {stat('warm_median_ms',statistics.median)} | {stat('reference_psnr_db',statistics.mean)} | {stat('reference_ssim',statistics.mean)} |")
+          lines += ["", "CPU proxy screening only. Synthetic references are not real scene ground truth. Do not infer Poco GPU timing or P1 gate acceptance from these results. See per-model images and provenance."]
+          pathlib.Path("summary.md").write_text("\n".join(lines)+"\n")
+          pathlib.Path("combined.json").write_text(json.dumps(reports,indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("\n".join(lines)+"\n")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exposure-combined-report
+          path: |
+            summary.md
+            combined.json
+          retention-days: 14
