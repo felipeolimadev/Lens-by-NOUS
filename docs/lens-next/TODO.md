@@ -1,12 +1,13 @@
 # Lens Next execution backlog
 
-All implementation tasks pending. Documentation/branch bootstrap complete only. P0 blocks its milestone; P1 conditional; P2 research/deferred. Dependencies refer to task IDs. No parallel branch merges without shared contracts; never mark done without evidence. Owner roles in roadmap, not assigned humans.
+M0 started. Completion requires evidence; draft implementations and queued CI are not acceptance. P0 blocks its milestone; P1 conditional; P2 research/deferred. Dependencies refer to task IDs. No parallel branch merges without shared contracts; never mark done without evidence. Owner roles in roadmap, not assigned humans.
 
 For each task: record commit, test commands, artifacts, device/OS/driver where relevant, actual measured results, review and residual risk. If blocked, mark BLOCKED with exact reason and safe fallback. Every implementation change must cite task ID. The first executable task is F01.
 
 ## M0: Foundation, isolation and device probe
 
-- [ ] **F01 (P0) Freeze legacy reference**
+- [x] **F01 (P0) Freeze legacy reference**
+  - Evidence: [immutable baseline manifest](evidence/legacy-baseline.json); prior CI verification metadata downloaded, APK bytes not independently hashed.
   - Depends: -.
   - Work: Record main SHA, APK/release hash when available, P1/P2 artifacts and known constraints; tag comparison metadata without changing main.
   - Acceptance: Immutable baseline manifest and accessible prior reports; no private images.
@@ -15,18 +16,22 @@ For each task: record commit, test commands, artifacts, device/OS/driver where r
   - Work: Owner approves scope, competitor and no-ML default; record unresolved device access and license choice.
   - Acceptance: Reviewed PRD with explicit assumptions; no claim of superiority.
 - [ ] **F03 (P0) Inventory legacy dependencies**
+  - In progress: [source inventory](evidence/F03-inventory.md); actual legacy APK listing and transitive graph pending.
   - Depends: F01.
   - Work: List module, native libs, model assets and consumers; mark retain/isolate/delete from next variant; include actual APK inventory.
   - Acceptance: Dependency graph and asset SHA/license review; no deletes to main.
 - [ ] **F04 (P0) Create isolated next debug variant**
+  - Draft implemented: :next opt-in Gradle graph, com.nous.camera.next, no legacy imaging assets, NousTheme previews; build and co-installation pending.
   - Depends: F03.
   - Work: Use distinct applicationId suffix and independent storage; keep DS pinned and avoid loading legacy model classes.
   - Acceptance: Both variants assemble, coexist, legacy app data intact; no production signing changes.
 - [ ] **F05 (P0) Non-publishing CI**
+  - Workflow created: .github/workflows/lens-next-lab.yml; CI evidence pending.
   - Depends: F04.
   - Work: Hosted runner unit/lint/assemble; docs-only path filters; manual long jobs; no release or private token in forks.
   - Acceptance: CI green, artifact SHA, no release and no main trigger.
 - [ ] **F06 (P0) Define imaging contracts**
+  - Initial pure Kotlin contracts and six JUnit tests implemented; full metadata contract and test evidence pending.
   - Depends: F02.
   - Work: Implement typed frame/metadata/format/timebase/budget interfaces, immutable capture intent and result; document units.
   - Acceptance: Pure JVM tests invalid dimensions/stride, overflow, missing metadata; no android deps.
@@ -355,4 +360,4 @@ For each task: record commit, test commands, artifacts, device/OS/driver where r
 
 ## Progress
 
-82 tasks planned, 0 implemented/accepted. Planning docs are not completion of engineering gates. Update this tracker after each reviewed implementation. Use the roadmap and decision log; add tasks when evidence requires, never silently change acceptance criteria.
+82 tasks planned; F01 complete; F03/F04/F05/F06 in progress, not accepted. Remaining 77 tasks open. Planning docs are not completion of engineering gates. Update this tracker after each reviewed implementation. Use the roadmap and decision log; add tasks when evidence requires, never silently change acceptance criteria.
