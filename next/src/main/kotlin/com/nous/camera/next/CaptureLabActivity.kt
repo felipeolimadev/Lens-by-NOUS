@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.os.Bundle
+import android.os.SystemClock
+import android.widget.Toast
 import android.view.TextureView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -26,6 +28,7 @@ import com.felipeserver.nous.designsystem.foundation.NousSpacing
 import com.felipeserver.nous.designsystem.foundation.NousTheme
 import com.nous.camera.next.capture.CameraUi
 import com.nous.camera.next.capture.JpegCamera
+import com.nous.camera.next.capture.GuidedRun
 import com.nous.camera.next.capture.Phase
 import com.nous.camera.next.capture.PreviewInfo
 import kotlin.math.min
@@ -38,7 +41,11 @@ import kotlinx.coroutines.withContext
 class CaptureLabActivity : ComponentActivity() {
     private var ui by mutableStateOf(CameraUi())
     private var view: TextureView? = null
-    private var resumed = false
+    private var resumed by mutableStateOf(false)
+    private var guided: GuidedRun? = null
+    private var previewSampleStart = 0L
+    private var previewUpdates = 0
+    private fun resetPreviewSample() { previewSampleStart=0L; previewUpdates=0 }
     private lateinit var camera: JpegCamera
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,8 +55,16 @@ class CaptureLabActivity : ComponentActivity() {
             finish()
             return
         }
-        camera = JpegCamera(this) { next ->
+        if (intent.getBooleanExtra("guided_validation",false)) {
+            guided = try { GuidedRun.open(this) } catch (_: Exception) {
+                Toast.makeText(this,R.string.inventory_failed,Toast.LENGTH_LONG).show()
+                finish()
+                return
+            }
+        }
+        camera = JpegCamera(this,guided) { next ->
             if (!isDestroyed) {
+                if (next.phase != Phase.PREVIEW || ui.phase != Phase.PREVIEW) resetPreviewSample()
                 ui = next
                 applyTransform()
             }
@@ -81,8 +96,8 @@ class CaptureLabActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(NousSpacing.lg),
                         verticalArrangement = Arrangement.spacedBy(NousSpacing.md),
                     ) {
-                        Text(stringResource(R.string.capture_title), style = MaterialTheme.typography.titleLarge)
-                        Text(stringResource(R.string.capture_subtitle), style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(if (guided == null) R.string.capture_title else R.string.guided_title), style = MaterialTheme.typography.titleLarge)
+                        if (guided == null) Text(stringResource(R.string.capture_subtitle), style = MaterialTheme.typography.bodyMedium)
                         AndroidView(factory = {
                             TextureView(it).also { textureView ->
                                 view = textureView
@@ -98,10 +113,23 @@ class CaptureLabActivity : ComponentActivity() {
                                         // View owns the SurfaceTexture; actor closes its Surface wrapper/device.
                                         return true
                                     }
-                                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+                                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                                        if (guided == null || !resumed || ui.phase != Phase.PREVIEW) { resetPreviewSample(); return }
+                                        val now=SystemClock.elapsedRealtime()
+                                        if(previewSampleStart==0L) previewSampleStart=now
+                                        previewUpdates++
+                                        if(now-previewSampleStart>=5000) {
+                                            camera.guidedPreviewSample(previewUpdates,now-previewSampleStart)
+                                            resetPreviewSample()
+                                        }
+                                    }
                                 }
                             }
                         }, modifier = Modifier.fillMaxWidth().weight(1f))
+                        val run = guided
+                        if (run != null) {
+                            GuidedControls(run,camera,ui,resumed,::rotationDegrees,::start,::finish,Modifier.weight(1.5f))
+                        } else {
                         val phaseLabel = when (ui.phase) {
                             Phase.CLOSED -> R.string.capture_closed
                             Phase.OPENING -> R.string.capture_opening
@@ -139,6 +167,7 @@ class CaptureLabActivity : ComponentActivity() {
                         }
                         NousButton(onClick = { finish() }, style = NousButtonStyle.Secondary,
                             modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.capture_back)) }
+                        }
                     }
                 }
             }
@@ -148,17 +177,27 @@ class CaptureLabActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        if (::camera.isInitialized) start()
+        if (::camera.isInitialized) {
+            camera.guidedEvent("activity_resume", "rotation="+rotationDegrees())
+            start()
+        }
     }
 
     override fun onPause() {
         resumed = false
-        if (::camera.isInitialized) camera.stop()
+        resetPreviewSample()
+        if (::camera.isInitialized) {
+            camera.guidedEvent("activity_pause", "rotation="+rotationDegrees())
+            camera.stop()
+        }
         super.onPause()
     }
 
     override fun onDestroy() {
-        if (::camera.isInitialized) camera.dispose()
+        if (::camera.isInitialized) {
+            camera.guidedEvent("activity_destroy", "changing_configurations="+isChangingConfigurations)
+            camera.dispose()
+        }
         super.onDestroy()
     }
 

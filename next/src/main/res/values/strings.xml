@@ -30,4 +30,6 @@
     <string name="capture_shutter">Fotografar</string>
     <string name="capture_retry">Tentar abrir câmera</string>
     <string name="capture_back">Voltar ao laboratório</string>
+    <string name="guided_title">Validação guiada M0</string>
+    <string name="guided_open">Executar testes guiados e compartilhar ZIP</string>
 </resources>

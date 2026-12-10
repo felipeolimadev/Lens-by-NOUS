@@ -29,7 +29,7 @@ internal data class CameraUi(val phase: Phase = Phase.CLOSED, val message: Strin
  * are handled even after the screen is destroyed. IO has its own bounded worker.
  * F10 is a rear-camera JPEG vertical slice, not RAW or a production camera.
  */
-internal class JpegCamera(context: Context, private val publish: (CameraUi) -> Unit) {
+internal class JpegCamera(context: Context, private val guided: GuidedRun? = null, private val publish: (CameraUi) -> Unit) {
     private val app = context.applicationContext
     private val manager = checkNotNull(app.getSystemService(CameraManager::class.java))
     private val machine = SessionMachine(8_000_000_000L)
@@ -71,6 +71,19 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
     private var shot: JSONObject? = null
     private var shotStartNs: Long = 0
     private var droppedReportRows = 0
+    private var guidedStep: String? = null
+    private var guidedOrientation: String? = null
+    private var lastGuidedPhase: Phase? = null
+
+    fun guidedEvent(name: String, detail: String) = actor.post {
+        runCatching { guided?.event(name,detail) }
+    }
+    fun guidedPreviewSample(frames: Int, elapsedMs: Long) = actor.post {
+        if (guided != null && elapsedMs > 0) runCatching {
+            guided.event("preview_sample","TextureView updates, not sensor FPS",guided.metrics()
+                .put("updates",frames).put("sample_duration_ms",elapsedMs).put("texture_updates_per_second",frames*1000.0/elapsedMs))
+        }
+    }
 
     /** Snapshot on the actor, explicit export only; no image or URI in diagnostics. */
     fun report(callback: (String) -> Unit) = actor.post {
@@ -95,6 +108,14 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
         row.put("status", status).put("elapsed_ms", (SystemClock.elapsedRealtimeNanos()-shotStartNs)/1_000_000.0)
         if (completedShots.size >= 200) { completedShots.removeFirst(); droppedReportRows++ }
         completedShots.addLast(row)
+        if (guided != null) {
+            val m = ledger.snapshot()
+            row.put("payload_ledger_after",JSONObject().put("retained_bytes",m.retainedBytes)
+                .put("peak_bytes",m.peakBytes).put("active",m.active))
+            runCatching { guided.record(row) }
+                .onSuccess { if (status == "saved" && !it) message = "guided_file_invalid" }
+                .onFailure { message = "guided_record_failed" }
+        }
     }
 
     private class Payload(val bytes: ByteArray) : AutoCloseable { override fun close() = Unit }
@@ -109,12 +130,35 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
     }
     fun stop() = actor.post { desired = null; dispatch(SessionEvent.Close) }
     fun dispose() = actor.post { disposed = true; desired = null; dispatch(SessionEvent.Close) }
-    fun shutter(displayDegrees: Int) = actor.post {
+    fun shutter(displayDegrees: Int, step: String? = null, orientation: String? = null) = actor.post {
         rotation = displayDegrees
-        if (!disposed && desired != null && !saving) dispatch(SessionEvent.Shutter)
+        if (!disposed && desired != null && !saving && state.phase == Phase.PREVIEW) {
+            if (guided != null) {
+                val rejected = if (step == null) "guided_step_required" else runCatching { guided.admission(step) }.getOrElse { "guided_state_error" }
+                if (rejected != null) {
+                    message = rejected
+                    runCatching { guided.event("admission_rejected",rejected) }
+                    notifyUi()
+                    return@post
+                }
+                val required = GuidedProtocol.steps.firstOrNull { it.id == step }?.orientation
+                if (required != null && required != orientation) {
+                    message = "guided_orientation_mismatch"
+                    notifyUi()
+                    return@post
+                }
+            }
+            guidedStep = step
+            guidedOrientation = orientation
+            dispatch(SessionEvent.Shutter)
+        }
     }
 
     private fun notifyUi() {
+        if (guided != null && lastGuidedPhase != state.phase) {
+            lastGuidedPhase = state.phase
+            runCatching { guided.event("camera_phase",state.phase.name) }
+        }
         val snapshot = CameraUi(state.phase, message, saved, info)
         main.post { if (!disposed) publish(snapshot) }
     }
@@ -254,6 +298,14 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
         shotStartNs = SystemClock.elapsedRealtimeNanos()
         shot = JSONObject().put("generation",e.generation).put("sequence",e.sequence)
             .put("camera_id",state.cameraId).put("jpeg_orientation_degrees",jpegOrientation(checkNotNull(info).sensorOrientation,rotation))
+        if (guided != null) {
+            shot?.put("attempt_id",java.util.UUID.randomUUID().toString())
+                ?.put("guided_step",guidedStep ?: JSONObject.NULL)?.put("ui_orientation",guidedOrientation ?: JSONObject.NULL)
+                ?.put("display_rotation_degrees",rotation)?.put("resources_before",guided.metrics())
+                ?.put("selected_plan",selectedPlan?.let { JSONObject().put("jpeg_width",it.jpeg.width)
+                    .put("jpeg_height",it.jpeg.height).put("preview_width",it.preview.width)
+                    .put("preview_height",it.preview.height).put("payload_budget_bytes",it.payloadBudget) } ?: JSONObject.NULL)
+        }
         val request = checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
         request.addTarget(checkNotNull(reader).surface)
         configureAuto(request)
@@ -318,16 +370,20 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
         pending = null
         saving = true
         shot?.put("timestamp_match",true)
+        val attempt = shot?.optString("attempt_id")
         io.execute {
             val ok = try {
-                lease.borrow { JpegStore.save(app,it.bytes) }
+                lease.borrow { payload ->
+                    if (guided == null) JpegStore.save(app,payload.bytes)
+                    else guided.save(checkNotNull(attempt),payload.bytes)
+                }
                 true
             } catch (_: Exception) { false } finally { lease.close() }
             actor.post {
                 saving = false
                 if (ok) saved++
-                finishShot(if (ok) "saved" else "save_failed")
                 message = if (ok) "jpeg_saved" else "jpeg_save_failed"
+                finishShot(if (ok) "saved" else "save_failed")
                 if (g == state.generation && state.phase == Phase.CAPTURING && state.captureSequence == seq) {
                     if (ok) dispatch(SessionEvent.CaptureFinished(g,seq))
                     else dispatch(SessionEvent.Error(g,"jpeg_save_failed"))

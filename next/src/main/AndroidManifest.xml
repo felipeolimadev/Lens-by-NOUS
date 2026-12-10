@@ -4,6 +4,11 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <application android:allowBackup="false" android:label="@string/app_name"
         android:supportsRtl="true" android:theme="@android:style/Theme.Material.NoActionBar">
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.guidedfiles"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/guided_share_paths" />
+        </provider>
         <activity android:name=".CaptureLabActivity" android:exported="false" />
         <activity android:name=".NextActivity" android:exported="true">
             <intent-filter>

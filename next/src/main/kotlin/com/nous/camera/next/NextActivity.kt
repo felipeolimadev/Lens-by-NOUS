@@ -80,6 +80,10 @@ private fun InventoryRoute() {
         if (granted) context.startActivity(Intent(context,CaptureLabActivity::class.java))
         else status = InventoryStatus.DENIED
     }
+    val guidedPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) context.startActivity(Intent(context,CaptureLabActivity::class.java).putExtra("guided_validation",true))
+        else status = InventoryStatus.DENIED
+    }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         val data = report
         if (uri != null && data != null && !busy) {
@@ -107,6 +111,11 @@ private fun InventoryRoute() {
             else permission.launch(Manifest.permission.CAMERA)
         },
         onExport = { export.launch("LensNext_CameraInventory.json") },
+        onGuided = {
+            if (ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+                context.startActivity(Intent(context,CaptureLabActivity::class.java).putExtra("guided_validation",true))
+            else guidedPermission.launch(Manifest.permission.CAMERA)
+        },
         onCapture = {
             if (ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
                 context.startActivity(Intent(context,CaptureLabActivity::class.java))
@@ -123,6 +132,7 @@ internal fun FoundationScreen(
     onRead: () -> Unit = {},
     onExport: () -> Unit = {},
     onCapture: () -> Unit = {},
+    onGuided: () -> Unit = {},
 ) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -142,6 +152,9 @@ internal fun FoundationScreen(
             }
             NousButton(onClick = onCapture, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.capture_open))
+            }
+            NousButton(onClick = onGuided, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.guided_open))
             }
             val message = when (status) {
                 InventoryStatus.IDLE -> R.string.inventory_idle
