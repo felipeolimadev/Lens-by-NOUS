@@ -65,6 +65,41 @@ fun PhotoTestSessionScreen(
     var confirmReset by remember { mutableStateOf(false) }
     var confirmExport by remember { mutableStateOf(false) }
     var confirmBenchmark by remember { mutableStateOf(false) }
+    var confirmExposure by remember { mutableStateOf(false) }
+    val exposure = container.exposureBenchmark
+    var exposureCount by remember { mutableStateOf(exposure.availableCount()) }
+    var exposureResults by remember { mutableStateOf(exposure.hasResults()) }
+
+    val importModels = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                try {
+                    val count = exposure.importPack(uri)
+                    exposureCount = exposure.availableCount()
+                    message = "$count modelos de pesquisa importados. Não serão usados pelo Auto."
+                } catch (c: CancellationException) { throw c }
+                catch (e: Exception) { message = "Pacote recusado: " + (e.message ?: e.javaClass.simpleName) }
+                finally { busy = false }
+            }
+        }
+    }
+    val exportExposure = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri, "w")?.use { exposure.export(it) }
+                            ?: error("Destino indisponível")
+                    }
+                    message = "Comparação exportada."
+                } catch (c: CancellationException) { throw c }
+                catch (e: Exception) { message = "Falha ao exportar: " + e.javaClass.simpleName }
+                finally { busy = false }
+            }
+        }
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { snapshot = store.snapshot() }
 
@@ -188,6 +223,16 @@ fun PhotoTestSessionScreen(
                 }
             }
             item {
+                Text("Comparar modelos de exposição", style = MaterialTheme.typography.titleMedium)
+                Text("$exposureCount de 7 variantes disponíveis. A comparação usa as nove fotos da internet já salvas, sem alterar o Auto.")
+                OutlinedButton(onClick = { importModels.launch(arrayOf("application/zip", "application/octet-stream")) },
+                    enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Importar pacote ONNX de pesquisa") }
+                Button(onClick = { confirmExposure = true }, enabled = !busy && snapshot.allCompleted,
+                    modifier = Modifier.fillMaxWidth()) { Text("Comparar modelos no aparelho") }
+                OutlinedButton(onClick = { exportExposure.launch("Lens_Exposure_Benchmark.zip") },
+                    enabled = !busy && exposureResults, modifier = Modifier.fillMaxWidth()) { Text("Exportar comparação ZIP") }
+                Text("Somente modelos locais de origem conhecida. Os candidatos ausentes são registrados, não simulados. Nenhuma foto é enviada.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Diagnóstico e pacote final", style = MaterialTheme.typography.titleMedium)
                 Text(if (snapshot.hasDiagnostics) "Diagnóstico salvo." else "O diagnóstico completo é executado após concluir as fotos.")
                 if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -219,6 +264,25 @@ fun PhotoTestSessionScreen(
             confirmButton = { TextButton(onClick = { retake = null; start(scenario) }) { Text("Refazer") } },
             dismissButton = { TextButton(onClick = { retake = null }) { Text("Cancelar") } })
     }
+    if (confirmExposure) AlertDialog(
+        onDismissRequest = { confirmExposure = false },
+        title = { Text("Comparar modelos de exposição?") },
+        text = { Text("Executa as variantes disponíveis em CPU ONNX, uma por vez, e guarda a saída do modelo, a aplicação em resolução nativa e a saída aprovada. Modelos importados são apenas para pesquisa local, use somente pesos cuja licença permite seu teste. Não altera as fotos anteriores. Reserve espaço livre e mantenha a tela aberta.") },
+        confirmButton = { TextButton(onClick = {
+            confirmExposure = false
+            busy = true
+            scope.launch {
+                try {
+                    exposure.run { status -> withContext(Dispatchers.Main) { message = status } }
+                    exposureResults = exposure.hasResults()
+                    message = "Comparação concluída. Exporte o ZIP para verificar resultados e modelos ausentes."
+                } catch (c: CancellationException) { throw c }
+                catch (e: Exception) { message = "Comparação interrompida: " + (e.message ?: e.javaClass.simpleName) }
+                finally { busy = false }
+            }
+        }) { Text("Executar") } },
+        dismissButton = { TextButton(onClick = { confirmExposure = false }) { Text("Cancelar") } }
+    )
     if (confirmBenchmark) AlertDialog(
         onDismissRequest = { confirmBenchmark = false },
         title = { Text("Executar benchmark automático?") },
