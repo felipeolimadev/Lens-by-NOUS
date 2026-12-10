@@ -21,6 +21,15 @@ val signingRequired = providers.environmentVariable("GITHUB_ACTIONS").orNull == 
 require(!signingRequired || ciSigningEnabled) { "NOUS unified signing credentials are required for APK builds" }
 require(!ciSigningEnabled || file(requireNotNull(ciKeystorePath)).isFile) { "NOUS signing keystore missing" }
 
+val nousCi = providers.environmentVariable("GITHUB_ACTIONS").orNull == "true"
+val nousRun = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toLongOrNull()
+val nousAttempt = providers.environmentVariable("GITHUB_RUN_ATTEMPT").orNull?.toLongOrNull()
+val nousCode = if (nousCi) {
+    require(nousRun != null && nousRun in 1L..2_099_999L && nousAttempt != null && nousAttempt in 1L..999L)
+    (requireNotNull(nousRun) * 1000 + requireNotNull(nousAttempt)).toInt()
+} else providers.gradleProperty("nousLocalVersionCode").orNull?.toInt() ?: 1
+val nousName = if (nousCi) "1.0.0-ci.$nousRun.$nousAttempt" else "1.0.0-local"
+
 android {
     namespace = "com.nous.camera"
     buildFeatures {
@@ -33,8 +42,8 @@ android {
         // Shared NOUS AAR declares API 31 as its minimum.
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = nousCode
+        versionName = nousName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
