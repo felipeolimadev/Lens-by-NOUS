@@ -35,11 +35,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" || { echo '::error::main has advanced; run latest workflow'; exit 1; }
-          for i in 1 2 3 4 5; do
-            if python3 tools/sync_design_system.py --write; then break; fi
-            if [ "$i" = 5 ]; then exit 1; fi
-            sleep 30
-          done
+          python3 tools/test_sync_design_system_auth.py
+          python3 tools/sync_design_system.py --write --wait-seconds 600
           git add gradle/nous-design-system.lock.json
           if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Sync published NOUS Design System'
