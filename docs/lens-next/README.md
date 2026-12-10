@@ -15,6 +15,7 @@ A main é a referência legada e deve continuar intacta. Este branch contém o l
 8. [Roadmap](08-roadmap.md): marcos, dependências, critérios.
 9. [Execution backlog](TODO.md): tarefas identificáveis e aceites.
 10. [Decision records](09-decisions.md): decisões provisórias e condições de reversão.
+11. [NOUS Design System](10-design-system.md): contrato obrigatório de consumo e contribuição upstream.
 
 ## Regra de execução
 A cada mudança: issue/task ID, evidência inicial, hipótese, implementação mínima, teste determinístico, comparação A/B, perfil real quando aplicável, decisão e rollback. Nenhum agente deve declarar suporte físico sem prova no dispositivo. Qualidade e estabilidade antes de quantidade de features. Não alterar main, publicar APK estável, usar segredos de terceiros nem distribuir pesos sem aprovação.
