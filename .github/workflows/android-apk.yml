@@ -97,6 +97,92 @@ jobs:
           NOUS_PACKAGES_USER: ${{ github.repository_owner }}
           NOUS_PACKAGES_TOKEN: ${{ secrets.NOUS_PACKAGES_TOKEN }}
         run: python3 tools/sync_design_system.py --verify
+      - name: Initialize persistent signing key once
+        if: github.event_name == 'push' && github.event.head_commit.message == 'Initialize Lens CI signing key once'
+        env:
+          GH_TOKEN: ${{ secrets.NOUS_PACKAGES_TOKEN }}
+          EXISTING_BUNDLE: ${{ secrets.ANDROID_CI_SIGNING_BUNDLE }}
+          EXISTING_KEY: ${{ secrets.ANDROID_CI_KEYSTORE_BASE64 }}
+          EXISTING_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -n "$EXISTING_BUNDLE" || -n "$EXISTING_KEY" || -n "$EXISTING_PASSWORD" ]]; then
+            echo 'Existing signing configuration detected; refusing to replace it.'
+            exit 0
+          fi
+          names="$(gh secret list --repo "$GITHUB_REPOSITORY" --json name --jq '.[].name')" || { echo '::error::PAT cannot list repository secrets; manual signing setup required'; exit 1; }
+          if grep -Eq '^(ANDROID_CI_SIGNING_BUNDLE|ANDROID_CI_KEYSTORE_BASE64|ANDROID_CI_KEYSTORE_PASSWORD)        env:
+          NOUS_PACKAGES_USER: ${{ github.repository_owner }}
+          NOUS_PACKAGES_TOKEN: ${{ secrets.NOUS_PACKAGES_TOKEN }}
+          ANDROID_CI_SIGNING_BUNDLE: ${{ secrets.ANDROID_CI_SIGNING_BUNDLE }}
+          ANDROID_CI_KEYSTORE_BASE64: ${{ secrets.ANDROID_CI_KEYSTORE_BASE64 }}
+          ANDROID_CI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
+          ANDROID_CI_KEY_PASSWORD: ${{ secrets.ANDROID_CI_KEYSTORE_PASSWORD }}
+          ANDROID_CI_KEY_ALIAS: nous-ci-debug
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          bundle_file="$RUNNER_TEMP/lens-signing-bundle-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          if [[ -z "$ANDROID_CI_SIGNING_BUNDLE" && -f "$bundle_file" ]]; then
+            ANDROID_CI_SIGNING_BUNDLE="$(cat "$bundle_file")"
+            export ANDROID_CI_SIGNING_BUNDLE
+          fi
+          if [[ -n "$ANDROID_CI_SIGNING_BUNDLE" ]]; then
+            ANDROID_CI_KEYSTORE_BASE64="$(python3 -c 'import json,os; print(json.loads(os.environ["ANDROID_CI_SIGNING_BUNDLE"])["keystore_base64"])')"
+            ANDROID_CI_KEYSTORE_PASSWORD="$(python3 -c 'import json,os; print(json.loads(os.environ["ANDROID_CI_SIGNING_BUNDLE"])["password"])')"
+            ANDROID_CI_KEY_PASSWORD="$ANDROID_CI_KEYSTORE_PASSWORD"
+            export ANDROID_CI_KEYSTORE_PASSWORD ANDROID_CI_KEY_PASSWORD
+            echo "::add-mask::$ANDROID_CI_KEYSTORE_PASSWORD"
+            echo "::add-mask::$ANDROID_CI_KEYSTORE_BASE64"
+          fi
+          unset ANDROID_CI_SIGNING_BUNDLE
+          rm -f -- "$bundle_file"
+          test -n "$ANDROID_CI_KEYSTORE_BASE64" || { echo "::error::Missing CI signing key; do not silently rotate it"; exit 1; }
+          test -n "$ANDROID_CI_KEYSTORE_PASSWORD" || { echo "::error::Missing existing CI signing password"; exit 1; }
+          ANDROID_CI_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/lens-ci.XXXXXX.p12")"
+          export ANDROID_CI_KEYSTORE_PATH
+          trap 'rm -f "$ANDROID_CI_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_CI_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_CI_KEYSTORE_PATH"
+          unset ANDROID_CI_KEYSTORE_BASE64
+          bash ./gradlew --no-daemon --refresh-dependencies :app:testDebugUnitTest :app:assembleDebug
+          mkdir -p "$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          out="$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cp app/build/outputs/apk/debug/app-debug.apk "$out/Lens-debug.apk"
+          cp gradle/nous-design-system.lock.json "$out/design-system.json"
+          printf '%s\n' "$BUILD_SHA" > "$out/commit.txt"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -n "$apksigner"
+          "$apksigner" verify --verbose --print-certs "$out/Lens-debug.apk" > "$out/signing.txt"
+          (cd "$out" && sha256sum Lens-debug.apk > SHA256SUMS.txt)
+      - name: Upload verified APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: lens-debug-${{ needs.sync.outputs.build_sha }}
+          path: ${{ runner.temp }}/lens-apk-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Remove staging files
+        if: always()
+        shell: bash
+        run: |
+          rm -rf -- "$RUNNER_TEMP/lens-apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          rm -f -- "$RUNNER_TEMP/lens-signing-bundle-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+ <<< "$names"; then
+            echo '::error::Signing secret already exists; start a fresh workflow instead of replacing it.'
+            exit 1
+          fi
+          tmp="$(mktemp -d "$RUNNER_TEMP/lens-signing.XXXXXX")"
+          trap 'rm -rf -- "$tmp"' EXIT
+          export LENS_NEW_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$LENS_NEW_PASSWORD"
+          keytool -genkeypair -alias nous-ci-debug -keyalg RSA -keysize 3072 -validity 10000 -storetype PKCS12 -keystore "$tmp/lens.p12" -storepass:env LENS_NEW_PASSWORD -keypass:env LENS_NEW_PASSWORD -dname 'CN=Lens CI, O=NOUS'
+          python3 -c 'import base64,json,os,sys; print(json.dumps({"password":os.environ["LENS_NEW_PASSWORD"],"keystore_base64":base64.b64encode(open(sys.argv[1],"rb").read()).decode()}))' "$tmp/lens.p12" > "$tmp/bundle.json"
+          gh secret set ANDROID_CI_SIGNING_BUNDLE --repo "$GITHUB_REPOSITORY" < "$tmp/bundle.json" || { echo '::error::PAT cannot create repository secret; manual signing setup required'; exit 1; }
+          cp "$tmp/bundle.json" "$RUNNER_TEMP/lens-signing-bundle-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          echo 'Persistent signing secret created; future builds will reuse it.'
       - name: Build and run unit tests
         env:
           NOUS_PACKAGES_USER: ${{ github.repository_owner }}
