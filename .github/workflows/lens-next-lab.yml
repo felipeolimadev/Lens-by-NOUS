@@ -165,7 +165,7 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools build-tools;36.0.0
-      - name: Verify and publish immutable experimental prerelease
+      - name: Verify and publish rolling experimental prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_DIGEST: ${{ needs.lab.outputs.digest }}
@@ -176,7 +176,7 @@ jobs:
           [[ "$GITHUB_REF" == refs/heads/lens-next/raw-first ]]
           [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           [[ "$BUILD_ATTEMPT" =~ ^[0-9]+$ ]]
-          tag="lens-next-ci-$GITHUB_RUN_NUMBER-$BUILD_ATTEMPT"
+          tag="lens-next-raw-first"
           filename="Lens-lens-next-raw-first.apk"
           apk="$RUNNER_TEMP/next-apk/$filename"
           test -f "$apk"
@@ -222,14 +222,6 @@ jobs:
               digest = hashlib.file_digest(stream, "sha256").hexdigest()
           (out / "update.json").write_text(json.dumps(dict(schemaVersion=1, appName="Lens Next", packageName=pkg, versionCode=int(code), versionName=version, minSdk=sdk, apkName=apk, sha256=digest, signingSha256=signer, channel="lens-next/raw-first"), indent=2)+"\n")
           PY
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::Release already exists; immutable policy prohibits overwrite"
-            exit 1
-          fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
-            echo "::error::Tag already exists; refusing reuse"
-            exit 1
-          fi
           printf '%s\n' \
             'Experimental Lens Next laboratory build. Not a production Lens update.' \
             "Source: $GITHUB_SHA" \
@@ -237,12 +229,39 @@ jobs:
             'Unit tests, lint, package inventory and APK signature passed. Physical camera tests not run.' \
             'App ID: com.nous.camera.next. Uses the unified NOUS signer. Older lab builds signed with runner debug keys cannot be upgraded in place.' \
             'Do not uninstall the original Lens. Preserve experimental reports before replacing the lab app.' > "$out/notes.md"
-          gh release create "$tag" "$out/$filename" "$out/SHA256SUMS.txt" "$out/signing.txt" "$out/build-info.json" "$out/design-system.json" "$out/update.json" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lens Next Lab — Build $GITHUB_RUN_NUMBER.$BUILD_ATTEMPT" \
-            --notes-file "$out/notes.md" --draft --prerelease --latest=false
-          # Draft must contain all five expected assets before making it public.
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease | jq -e \
-            --arg apk "$filename" '.isDraft and .isPrerelease and ([.assets[].name] | sort) == ([$apk,"SHA256SUMS.txt","signing.txt","build-info.json","design-system.json","update.json"] | sort)'
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,tagName | jq -e --arg tag "$tag" '.isPrerelease and (.isDraft | not) and .tagName == $tag'
-          echo "Experimental prerelease: https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
+          # Rolling channel: only verified APKs with monotonic version codes may replace it.
+          title="Lens Next — lens-next/raw-first · Build $GITHUB_RUN_NUMBER.$BUILD_ATTEMPT"
+          sha="$GITHUB_SHA"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets,isDraft > "$out/existing.json" 2>/dev/null; then
+            mkdir -p "$out/previous"
+            if jq -e '.assets | any(.name=="update.json")' "$out/existing.json" >/dev/null; then
+              gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern update.json --dir "$out/previous"
+              decision="$(python3 - "$out/previous/update.json" "$out/update.json" <<'PY'
+          import json,sys
+          old,new = (json.load(open(p)) for p in sys.argv[1:])
+          assert old["packageName"] == new["packageName"] and old["signingSha256"] == new["signingSha256"]
+          if old["versionCode"] == new["versionCode"]:
+              assert old["sha256"] == new["sha256"], "Same version, different APK"
+          print("stale" if old["versionCode"] > new["versionCode"] else "publish")
+          PY
+          )"
+              if [[ "$decision" == stale ]]; then echo "Newer channel APK already published"; exit 0; fi
+            else
+              jq -e '.isDraft' "$out/existing.json" >/dev/null
+            fi
+            if jq -e '.assets | any(.name=="validation.json")' "$out/existing.json" >/dev/null; then
+              gh release delete-asset "$tag" validation.json --repo "$GITHUB_REPOSITORY" --yes
+            fi
+          else
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > "$out/tag.json" 2>/dev/null; then
+              [[ "$(jq -r .object.sha "$out/tag.json")" == "$sha" ]]
+            else
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$sha" >/dev/null
+            fi
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --latest=false --title "$title" --notes-file "$out/notes.md"
+          fi
+          gh release upload "$tag" "$out/$filename" "$out/SHA256SUMS.txt" "$out/build-info.json" "$out/signing.txt" "$out/design-system.json" --repo "$GITHUB_REPOSITORY" --clobber
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" -f sha="$sha" -F force=true >/dev/null
+          # Metadata is the commit marker. Readers must check APK digest; concurrent reads fail closed.
+          gh release upload "$tag" "$out/update.json" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes-file "$out/notes.md" --draft=false --prerelease --latest=false
