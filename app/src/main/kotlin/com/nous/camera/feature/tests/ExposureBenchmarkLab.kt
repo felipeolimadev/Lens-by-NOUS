@@ -11,7 +11,6 @@ import android.net.Uri
 import android.os.Debug
 import android.os.SystemClock
 import com.nous.camera.core.model.EnhancementPlan
-import com.nous.camera.core.model.ImageDiagnosis
 import com.nous.camera.core.model.NeuralModelId
 import com.nous.camera.core.model.OperationType
 import com.nous.camera.core.model.PlannedOperation
@@ -57,7 +56,7 @@ internal class ExposureBenchmarkLab(context: Context, private val container: App
             "Conclua primeiro as nove amostras da internet na sessão de testes."
         }
         withContext(Dispatchers.IO) {
-            check(root.parentFile?.usableSpace ?: 0L > 768L * 1024 * 1024) {
+            check((root.parentFile?.usableSpace ?: 0L) > 768L * 1024 * 1024) {
                 "Libere pelo menos 768 MB para os resultados."
             }
         }
@@ -197,7 +196,7 @@ internal class ExposureBenchmarkLab(context: Context, private val container: App
                         val output = result.get(0) as OnnxTensor
                         val info = output.info as TensorInfo
                         check(info.shape.contentEquals(longArrayOf(1,3,SIDE.toLong(),SIDE.toLong()))) { "Dimensão de saída inválida." }
-                        val floats = output.floatBuffer
+                        val floats = checkNotNull(output.floatBuffer)
                         check(floats.remaining() == plane*3)
                         val values = FloatArray(plane*3)
                         floats.get(values)
