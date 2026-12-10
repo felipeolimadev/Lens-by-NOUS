@@ -308,7 +308,7 @@ class AppContainer(context: Context) {
         val buffers = mediaLoader.loadPhoto(uri)
         var result: com.nous.camera.core.model.EnhancementResult? = null
         try {
-            val output = orchestrator.enhance(buffers.nativeBitmap, buffers.previewBitmap)
+            val output = (orchestrator as DefaultPhotoEnhancementOrchestrator).enhanceForBenchmark(buffers.nativeBitmap, buffers.previewBitmap)
             result = output
             val metadata = diagnosticHistory.record(uri, true, output, null)
             photoTestSession.complete(scenario, attempt, output, metadata)
