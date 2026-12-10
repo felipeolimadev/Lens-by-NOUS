@@ -1,5 +1,3 @@
-# Changelog de distribuição
 
-Em cada alteração, escreva mensagens de commit descritivas, com funcionalidades, correções e limitações reais. Não invente resultados de teste. O workflow gera CHANGELOG.md a partir dos commits do canal desde a publicação anterior, inclui o texto nas release notes e no update.json; publique o changelog antes do manifesto. Na primeira publicação, o histórico recente é explicitamente identificado. Não altere o certificado nem a numeração. Não crie branches sem autorização expressa do proprietário.
-
-Contrato: https://github.com/felipeolimadev/NOUS-Build-Infrastructure/blob/main/docs/apk-update-contract.md
+## Changelog obrigatório / Mandatory changelog
+Before completing any task, including subagent work, append a Portuguese, user-facing, factual entry to root CHANGELOG.md, after <!-- NOUS-CHANGELOG-ENTRIES -->. Format: `- [unique-id] [exact-branch] **Correções:** Description`. Categories: Novidades, Melhorias, Correções, Design, Desempenho, Problemas conhecidos. Keep entries append-only; never invent changes or test outcomes, include secrets or personal data, or silently rewrite published notes. Add a separate `Changelog: unique-id` commit-message trailer for each entry actually covered by that commit. The CI generator compares published and built SHAs, groups new entries by category, and lists unlinked commits as fallback. No AI API in CI. Never create a branch without explicit owner authorization.
