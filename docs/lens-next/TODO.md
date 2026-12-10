@@ -268,8 +268,8 @@ For each task: record commit, test commands, artifacts, device/OS/driver where r
   - Acceptance: Injected GPU/HAL/metadata/storage failures, no lost photo.
 - [ ] **A07 (P0) NOUS camera UI integration**
   - Depends: F04,A06.
-  - Work: Existing DS, touch/AF, shutter feedback, lifecycle, accessibility, states, both themes.
-  - Acceptance: Actual Compose previews and emulator/device smoke; no fake UI render.
+  - Work: Follow 10-design-system.md: inspect pinned public NOUS library, use NousTheme and shared primitives, contribute missing reusable components upstream with catalog, tests and owner visual approval; consume verified published Maven version. Keep camera-specific composition and domain logic local. Implement touch/AF, shutter feedback, lifecycle, accessibility, states and both themes.
+  - Acceptance: Actual Compose previews and emulator/device smoke; no local duplicate of shared components, no local token overrides, verified Design System publication/lock, no fake UI render.
 - [ ] **A08 (P0) Gallery and storage migration**
   - Depends: A07,S10.
   - Work: Separate next storage then additive migration plan; pending/result state, original preservation.
