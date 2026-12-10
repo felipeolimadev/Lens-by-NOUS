@@ -387,25 +387,26 @@ class DefaultQualityValidator(
         val exposureOk = when {
             !exposureOp -> true
             diagnosis.isIntentionalLowKeyNight -> abs(meanDelta) <= 0.04f
-            metrics.sourceMean < 0.36f -> meanDelta >= min(0.004f, metrics.sourceMean * 0.12f) &&
+            metrics.sourceMean < 0.36f -> meanDelta >= min(0.004f, max(0.001f, metrics.sourceMean * 0.12f)) &&
                 metrics.candidateMean <= 0.57f && meanDelta <= 0.26f
             PointAndShootPolicy.shouldReduceExposure(diagnosis) -> meanDelta <= -0.003f && metrics.candidateMean >= 0.46f
             else -> abs(meanDelta) <= 0.20f
         }
         val passed = structureOk && sharpnessOk && clippingOk && faceIdentityOk &&
-            exposureOk && metrics.monochromeOk
+            exposureOk && metrics.colorOk
         val finalAlpha = if (passed) 1f else 0.5f
         fun fmt(v: Float) = String.format(Locale.US, "%.5f", v)
         notes += "metric.lf_ssim=${fmt(structuralSimilarity)}; metric.structure_compensated=${fmt(metrics.structure)}; metric.edge_retention=${fmt(metrics.edgeRetention)}"
-        notes += "metric.detail_ratio=${fmt(metrics.detailRatio)}; metric.flat_noise_excess=${fmt(metrics.flatNoiseExcess)}; metric.sharpness_delta=${fmt(sharpnessDelta)}"
+        notes += "metric.detail_ratio=${fmt(metrics.detailRatio)}; metric.flat_noise_excess=${fmt(metrics.flatNoiseExcess)}; metric.flat_corruption_fraction=${fmt(metrics.flatCorruptionFraction)}; metric.sharpness_delta=${fmt(sharpnessDelta)}"
         notes += "metric.mean_source=${fmt(metrics.sourceMean)}; metric.mean_candidate=${fmt(metrics.candidateMean)}; metric.shadow_clip_delta=${fmt(metrics.shadowClipDelta)}; metric.channel_clip_delta=${fmt(metrics.channelClipDelta)}"
-        notes += "metric.chroma_source=${fmt(metrics.sourceChroma)}; metric.chroma_candidate=${fmt(metrics.candidateChroma)}"
+        notes += "metric.chroma_source=${fmt(metrics.sourceChroma)}; metric.chroma_candidate=${fmt(metrics.candidateChroma)}; metric.color_drift=${fmt(metrics.colorDrift)}; metric.color_drift_fraction=${fmt(metrics.colorDriftFraction)}"
         if (!structureOk) notes += "reject:structure"
         if (!sharpnessOk) notes += "reject:detail_or_noise"
         if (!clippingOk) notes += "reject:clipping"
         if (!exposureOk) notes += "reject:exposure_direction_or_range"
         if (!faceIdentityOk) notes += "reject:face_identity"
         if (!metrics.monochromeOk) notes += "reject:monochrome_color_cast"
+        if (!metrics.colorOk && metrics.monochromeOk) notes += "reject:chromaticity_drift"
         if (passed) notes += "Fidelidade fotometrica e estrutural validada."
 
         val validationElapsed = SystemClock.elapsedRealtime() - startMs
