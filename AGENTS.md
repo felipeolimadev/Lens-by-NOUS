@@ -206,6 +206,6 @@ Upload each distributable APK as a single raw `.apk` using `actions/upload-artif
 
 After successful main CI compilation, unit tests and lint, publish the verified signed debug APK in a unique `ci-<run>-<attempt>` GitHub prerelease attached to the exact built commit, with SHA256SUMS.txt, signing.txt and build-info.json. Keep the repository private, use the scoped workflow GITHUB_TOKEN, preserve the raw Actions artifact, and never overwrite existing releases, change signing keys, or mark a CI prerelease as stable/latest. Stable releases remain explicitly owner-approved. This policy supersedes only the earlier prohibition on using Releases for CI APK delivery; public releases remain prohibited.
 
-## Manual CI and FAST delivery (current policy)
+## FAST delivery (current policy)
 
-Only Design-System-NOUS has automatic commit-triggered builds. This app's Actions workflows run only on explicit `workflow_dispatch`; do not trigger builds for routine commits or upstream publication. FAST must publish the signature-verified APK before unit tests and lint start; validation metadata applies only to the exact APK digest and pinned source. Validated/full keep their pre-publication gates. Respect the owner's request before triggering a build.
+FAST publishes the signature-verified APK before unit tests and lint start; validation metadata applies only to the exact APK digest and pinned source. Validated/full keep their pre-publication gates.

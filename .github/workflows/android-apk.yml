@@ -1,5 +1,9 @@
 name: NOUS Android APK
 on:
+  push:
+    branches: [main]
+  repository_dispatch:
+    types: [nous-design-system-published]
   workflow_dispatch:
     inputs:
       profile:
@@ -16,14 +20,14 @@ permissions:
   packages: read
   actions: read
 concurrency:
-  group: nous-apk-${{ github.ref }}
-  cancel-in-progress: false
+  group: nous-apk-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'automatic' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 jobs:
   pipeline:
-    uses: felipeolimadev/NOUS-Build-Infrastructure/.github/workflows/lens-pipeline.yml@ad476e0bce64533ffe43258d178f9ea872ea5556
+    uses: felipeolimadev/NOUS-Build-Infrastructure/.github/workflows/lens-pipeline.yml@ede2012b2e7836e436c69db0356aa21d0b44de19
     with:
-      profile: ${{ inputs.profile }}
-      sync: ${{ inputs.sync }}
+      profile: ${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'fast' }}
+      sync: ${{ github.event_name == 'workflow_dispatch' && inputs.sync || false }}
     secrets:
       BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
       GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
