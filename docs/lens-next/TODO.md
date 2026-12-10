@@ -1,0 +1,358 @@
+# Lens Next execution backlog
+
+All implementation tasks pending. Documentation/branch bootstrap complete only. P0 blocks its milestone; P1 conditional; P2 research/deferred. Dependencies refer to task IDs. No parallel branch merges without shared contracts; never mark done without evidence. Owner roles in roadmap, not assigned humans.
+
+For each task: record commit, test commands, artifacts, device/OS/driver where relevant, actual measured results, review and residual risk. If blocked, mark BLOCKED with exact reason and safe fallback. Every implementation change must cite task ID. The first executable task is F01.
+
+## M0: Foundation, isolation and device probe
+
+- [ ] **F01 (P0) Freeze legacy reference**
+  - Depends: -.
+  - Work: Record main SHA, APK/release hash when available, P1/P2 artifacts and known constraints; tag comparison metadata without changing main.
+  - Acceptance: Immutable baseline manifest and accessible prior reports; no private images.
+- [ ] **F02 (P0) Finalize PRD and ADR review**
+  - Depends: F01.
+  - Work: Owner approves scope, competitor and no-ML default; record unresolved device access and license choice.
+  - Acceptance: Reviewed PRD with explicit assumptions; no claim of superiority.
+- [ ] **F03 (P0) Inventory legacy dependencies**
+  - Depends: F01.
+  - Work: List module, native libs, model assets and consumers; mark retain/isolate/delete from next variant; include actual APK inventory.
+  - Acceptance: Dependency graph and asset SHA/license review; no deletes to main.
+- [ ] **F04 (P0) Create isolated next debug variant**
+  - Depends: F03.
+  - Work: Use distinct applicationId suffix and independent storage; keep DS pinned and avoid loading legacy model classes.
+  - Acceptance: Both variants assemble, coexist, legacy app data intact; no production signing changes.
+- [ ] **F05 (P0) Non-publishing CI**
+  - Depends: F04.
+  - Work: Hosted runner unit/lint/assemble; docs-only path filters; manual long jobs; no release or private token in forks.
+  - Acceptance: CI green, artifact SHA, no release and no main trigger.
+- [ ] **F06 (P0) Define imaging contracts**
+  - Depends: F02.
+  - Work: Implement typed frame/metadata/format/timebase/budget interfaces, immutable capture intent and result; document units.
+  - Acceptance: Pure JVM tests invalid dimensions/stride, overflow, missing metadata; no android deps.
+- [ ] **F07 (P0) Frame lease and buffer ledger**
+  - Depends: F06.
+  - Work: One owner, transfer, exactly-once close, leak/peak tracking, cancellation; fake allocator.
+  - Acceptance: Fuzz sequences; balanced ledger under failure/cancel, no post-close use.
+- [ ] **F08 (P0) Camera actor and fakes**
+  - Depends: F06.
+  - Work: Serialized state machine with generation token, callbacks, timeout and queue; no main thread blocking.
+  - Acceptance: State tests all transitions, stale callbacks release, fake reordered callbacks.
+- [ ] **F09 (P0) Camera2 discovery**
+  - Depends: F08.
+  - Work: Enumerate logical/physical IDs, format maps, keys, ranges, timestamp and orientation; redact identifiers.
+  - Acceptance: Device capability JSON schema with absent vs advertised vs tested.
+- [ ] **F10 (P0) Preview + JPEG minimal route**
+  - Depends: F09.
+  - Work: Create session, preview, AE/AF, shutter, correct orientation, save atomically.
+  - Acceptance: Physical 20 shots and lifecycle smoke; no model inference.
+- [ ] **F11 (P0) Stream negotiation probe**
+  - Depends: F09,F10.
+  - Work: Attempt ordered supported combos on target, each with timeout, release; separate OEM extensions.
+  - Acceptance: Poco matrix configured/failed, stall and fps measured; no guessed RAW10/12.
+- [ ] **F12 (P0) RAW16 single capture probe**
+  - Depends: F07,F11.
+  - Work: Match result/image timestamp, validate stride/phase and metadata; local chart DNG opt-in.
+  - Acceptance: Native rear RAW or explicit HAL blocker, independent DNG read, no heap copy cascade.
+- [ ] **F13 (P0) Memory and thermal baseline**
+  - Depends: F12.
+  - Work: Measure 20 then 100 captures; Java/native/PSS and buffer accounting, preview, actual RAW stride.
+  - Acceptance: Device trace, admission budget and no unbounded queue; record limits.
+- [ ] **F14 (P0) Fallback matrix**
+  - Depends: F10,F11.
+  - Work: Camera2 JPEG/YUV and tested OEM Night/Auto; CameraX only if needed, separate route.
+  - Acceptance: Forced failure and unsupported RAW result in valid labeled capture.
+- [ ] **F15 (P0) Fixture registry**
+  - Depends: F01,F02.
+  - Work: Pin small public HDR+ subset, SIDD samples, Commons; licenses and hashes; synthetic generator seeds.
+  - Acceptance: Registry schema and download verification; no images uploaded without rights.
+- [ ] **F16 (P0) M0 review**
+  - Depends: F12,F13,F14,F15.
+  - Work: Review probe and decide supported target route/budget; document blocked devices.
+  - Acceptance: Owner-reviewed evidence and explicit go/no-go to M1.
+
+## M1: Single-frame RAW reference and calibration
+
+- [ ] **S01 (P0) Replay schema v1**
+  - Depends: F16.
+  - Work: Archive metadata + lossless sensor samples + hashes; quotas, safe parser, version.
+  - Acceptance: Roundtrip synthetic and permitted real fixture; malicious archive rejected.
+- [ ] **S02 (P0) Native unpack and stride**
+  - Depends: F07,S01.
+  - Work: RAW16 reference; RAW10/12 only if verified, explicit endian/row/phase, checked integer math.
+  - Acceptance: Exact expected sample values odd size/stride/crop, sanitizer.
+- [ ] **S03 (P0) Black/white normalization**
+  - Depends: S02.
+  - Work: Per-CFA dynamic/static levels, invalid/missing metadata, saturation mask.
+  - Acceptance: Known ramps and clipped values; no NaN; preserve headroom metadata.
+- [ ] **S04 (P0) Lens shading and bad pixels**
+  - Depends: S03.
+  - Work: Use available map and applied flag, interpolate CFA gains; calibrated bad-pixel map optional.
+  - Acceptance: Flat-field error measured; no double correction; variance scaling.
+- [ ] **S05 (P0) Noise model**
+  - Depends: S03.
+  - Work: Per-CFA shot/read profile, units, robust calibration fallback and unknown flag.
+  - Acceptance: Synthetic variance and repeated flat/dark validation at matched ISO.
+- [ ] **S06 (P0) CPU demosaic baseline**
+  - Depends: S03,S04.
+  - Work: Bilinear reference with CFA phase/edge handling; then compare edge-aware independent implementation.
+  - Acceptance: Golden test patterns, color bars, false color/zipper and crop parity.
+- [ ] **S07 (P0) Color domain transform**
+  - Depends: S06.
+  - Work: Camera gains/matrix to XYZ/working RGB, illuminant, adaptation, gamut; preserve negatives until mapped.
+  - Acceptance: Chart and DNG independent render; no duplicate AWB; finite values.
+- [ ] **S08 (P0) Spatial denoise baseline**
+  - Depends: S05,S06.
+  - Work: Variance-aware weak chroma/luma filter, edge protection, linear domain.
+  - Acceptance: SIDD/flat patches matched exposure; MTF and noise tradeoff recorded.
+- [ ] **S09 (P0) Tone/gamut SDR**
+  - Depends: S07.
+  - Work: Monotone shoulder/toe, exposure target and clipping guard; no fake highlight detail.
+  - Acceptance: Ramp monotonic, saturated patches, natural colors and silhouettes.
+- [ ] **S10 (P0) Encode and EXIF**
+  - Depends: S07,S09.
+  - Work: sRGB JPEG, orientation, ICC if needed, capture time, lens/ISO; MediaStore pending transaction.
+  - Acceptance: External reader, rotation and atomic failure recovery; no GPS default.
+- [ ] **S11 (P0) Tiled CPU runner**
+  - Depends: S02,S06,S08.
+  - Work: Pool/halo, streaming, bounded scratch; compare full reference at manageable size.
+  - Acceptance: Tile seam tests, peak budget, native full-size 12MP capture.
+- [ ] **S12 (P0) Calibration protocol**
+  - Depends: S05,S07.
+  - Work: Repeated dark/flat + ISO steps, chart under two illuminants; device profile version/fallback.
+  - Acceptance: Measured data and uncertainty, no invented coefficients.
+- [ ] **S13 (P1) Profile schema**
+  - Depends: S12.
+  - Work: Default -> sensor family -> camera ID/firmware overrides, validate bounds, unknown fields.
+  - Acceptance: Corrupt config fallback, profile hash in output.
+- [ ] **S14 (P0) Quality invariants**
+  - Depends: S09,S10,S11.
+  - Work: Per-stage validity, geometry, clipping, fallback anchor; no OEM SSIM as sole criterion.
+  - Acceptance: Injected faults detected, deterministic fallback and reasons.
+- [ ] **S15 (P0) Host replay CI**
+  - Depends: S01,S14.
+  - Work: Run same engine math, fixture manifests, PNG/crops/metrics, no Python substitute for release.
+  - Acceptance: Reproducible report, missing fixture fails, fixed seeds.
+- [ ] **S16 (P0) M1 physical validation**
+  - Depends: S10,S11,S14,S15.
+  - Work: 100 RAW captures, color chart, latency and memory; compare OEM same scene.
+  - Acceptance: Correct full-res output, no OOM/ANR, evidence and profile; M1 sign-off.
+
+## M2: Temporal imaging
+
+- [ ] **T01 (P0) Capture burst admission**
+  - Depends: S16.
+  - Work: Frame counts 1/2/4/6 only measured; exact session generation, budget/time and thermal cap.
+  - Acceptance: No required 6 frames; unsupported fallback; frame ledger balanced.
+- [ ] **T02 (P0) AE/AF/AWB and metadata lock**
+  - Depends: T01.
+  - Work: Use supported controls and actual result values; requested vs realized; reject incompatible frame.
+  - Acceptance: Capture tests with lock unavailable and lighting change.
+- [ ] **T03 (P0) Anchor scoring**
+  - Depends: T01.
+  - Work: Timestamp proximity, focus/blur, clipping, motion confidence; unknown gyro not zero.
+  - Acceptance: Deterministic rank on simulated and real bursts; anchor retained.
+- [ ] **T04 (P0) Alignment reference**
+  - Depends: T03.
+  - Work: Pyramid translation/block match on green/luma; CFA-preserving coordinates, confidence and boundary masks.
+  - Acceptance: Known integer/subpixel shifts, low texture and occlusion failures.
+- [ ] **T05 (P1) Gyro calibration**
+  - Depends: T04.
+  - Work: Timestamp conversion, intrinsics, camera axes, exposure window and optional OIS; disable if unknown.
+  - Acceptance: Replay known rotation and device gyro coverage, residual reduction.
+- [ ] **T06 (P0) Robust weighted fusion**
+  - Depends: T04.
+  - Work: Exposure normalization, inverse variance weighting, clipping and outlier rejection, anchor fallback.
+  - Acceptance: Synthetic known signal variance, exact single-frame identity, no ghost on motion.
+- [ ] **T07 (P0) Local deghost**
+  - Depends: T06.
+  - Work: Tile confidence and motion masks, soft boundary blend; preserve moving object anchor.
+  - Acceptance: Repeatable moving target, severe ghost count, edges and texture.
+- [ ] **T08 (P0) Incremental accumulator**
+  - Depends: T06.
+  - Work: Release leases as consumed; private spool only if needed with quota; variance/effective count.
+  - Acceptance: Full-size bursts without all frames in Java heap, no leak on cancel.
+- [ ] **T09 (P1) Exposure bracketing**
+  - Depends: T06,T07.
+  - Work: Short/long plan by scene, actual exposure ratios, saturation masks and alignment; avoid flicker/blur.
+  - Acceptance: HDR chart vs equal-exposure burst and single; shadow SNR and highlight steps.
+- [ ] **T10 (P1) Merge noise propagation**
+  - Depends: T06.
+  - Work: Weighted variance, calibration for correlations/interpolation, confidence map.
+  - Acceptance: Predicted vs measured flat burst variance; no blanket sqrt(N) claim.
+- [ ] **T11 (P1) Replay public RAW bursts**
+  - Depends: T04,T06.
+  - Work: HDR+ licensed holdout subset with metadata and reproducible comparisons.
+  - Acceptance: Per-scene metrics, crops, failure coverage and versioned report.
+- [ ] **T12 (P0) M2 quality gate**
+  - Depends: T07,T08,T09,T11.
+  - Work: Matched exposure A/B 2/4/6 vs single; moving/static/noise, latency and peak.
+  - Acceptance: Meaningful SNR gain without unacceptable MTF/ghost loss; device results.
+
+## M3: GPU acceleration
+
+- [ ] **G01 (P0) GLES capability probe**
+  - Depends: S16.
+  - Work: Version/extensions, formats, workgroup limits, precision, actual dispatch; Mali/Adreno.
+  - Acceptance: Report actual tested support, no GPU assumptions.
+- [ ] **G02 (P0) EGL lifecycle and scheduler**
+  - Depends: G01.
+  - Work: Dedicated owner thread, fences, context loss, cancellation and queue admission.
+  - Acceptance: Instrumentation/context loss smoke; no blocked UI.
+- [ ] **G03 (P0) GPU unpack/normalize**
+  - Depends: G02,S02.
+  - Work: Integer texture and normalized output, strides, CFA, explicit barriers.
+  - Acceptance: Exact unpack, reference tolerance and real driver check.
+- [ ] **G04 (P1) HardwareBuffer import spike**
+  - Depends: G03.
+  - Work: Verify AHB usage/format and EGL import/fence; measure transfer vs staging.
+  - Acceptance: No claim zero-copy without proof; safe copy fallback.
+- [ ] **G05 (P0) Alignment and pyramid kernels**
+  - Depends: G03,T04.
+  - Work: Downsample/gradient/warp, coordinates, boundaries, precision.
+  - Acceptance: CPU parity on known shifts, GPU time includes completion.
+- [ ] **G06 (P0) Merge kernel**
+  - Depends: G05,T06.
+  - Work: Weighted accumulation and masks, halo/precision, motion fallback.
+  - Acceptance: Parity within calibrated tolerance, no nonfinite/ghost regression.
+- [ ] **G07 (P0) Demosaic/color kernels**
+  - Depends: G03,S06.
+  - Work: Linear RGB, metadata and gamut, edge phase.
+  - Acceptance: Pattern/ColorChecker parity, no double AWB.
+- [ ] **G08 (P0) Denoise and tone passes**
+  - Depends: G07,S08,S09.
+  - Work: Noise aware, retain textures, avoid readback between stages.
+  - Acceptance: Matched exposure visual and metrics, CPU parity and seams.
+- [ ] **G09 (P0) GPU memory planner**
+  - Depends: G06,G08.
+  - Work: Estimate all textures/scratch, reuse and cap; measured PSS/driver allocations.
+  - Acceptance: 12MP stress, reject before budget, no persistent growth.
+- [ ] **G10 (P0) Perf/thermal instrumentation**
+  - Depends: G09.
+  - Work: Span upload/dispatch/fence/readback, p95, thermal and sustained run; dynamic workload.
+  - Acceptance: Trace on Poco, reduced frames when hot, no silent GPU->CPU.
+- [ ] **G11 (P2) Vulkan decision spike**
+  - Depends: G10.
+  - Work: Only if bottleneck or compatibility warrants; independent minimal shader and A/B.
+  - Acceptance: ADR with measured end-to-end speed, maintenance, driver support.
+- [ ] **G12 (P0) M3 gate**
+  - Depends: G10,T12.
+  - Work: Mali and Adreno physical parity/performance, stress and rollback.
+  - Acceptance: Backend decision with evidence, no emulator GPU claim.
+
+## M4: Auto, UX and robustness
+
+- [ ] **A01 (P0) Preview scene features**
+  - Depends: T12,G12.
+  - Work: Low-res hist/ROI, focus, face when supported, motion, light stability; no eager heavy ML.
+  - Acceptance: Profiling under preview budget, scene data age.
+- [ ] **A02 (P0) Capture planner**
+  - Depends: A01.
+  - Work: Choose single/equal burst/bracket/OEM based on capability, motion, clip, noise and thermal.
+  - Acceptance: Table-driven tests, unknown inputs fallback, decision reason.
+- [ ] **A03 (P1) RAW ZSL feasibility**
+  - Depends: A02.
+  - Work: Ring age/count/byte bound, focus/zoom consistency, same timestamp; only if sustainable.
+  - Acceptance: Measured shutter proximity and preview fps; flush on switch/cancel.
+- [ ] **A04 (P0) Natural tone selection**
+  - Depends: A02,S09.
+  - Work: Control targets based on exposure and intent; preserve silhouettes/mixed lights and skin.
+  - Acceptance: Held-out day/night/portrait, no forced global brightening.
+- [ ] **A05 (P0) Highlight treatment**
+  - Depends: A04.
+  - Work: Soft shoulder and evidence-based recovery from unclipped samples; no gray white artifacts.
+  - Acceptance: Ramp/step chart and real bright sky, no hallucination.
+- [ ] **A06 (P0) Fallback/state telemetry**
+  - Depends: A02.
+  - Work: Per-stage retry bounded; single anchor or same-shutter OEM, explicit final reason.
+  - Acceptance: Injected GPU/HAL/metadata/storage failures, no lost photo.
+- [ ] **A07 (P0) NOUS camera UI integration**
+  - Depends: F04,A06.
+  - Work: Existing DS, touch/AF, shutter feedback, lifecycle, accessibility, states, both themes.
+  - Acceptance: Actual Compose previews and emulator/device smoke; no fake UI render.
+- [ ] **A08 (P0) Gallery and storage migration**
+  - Depends: A07,S10.
+  - Work: Separate next storage then additive migration plan; pending/result state, original preservation.
+  - Acceptance: App updates and failure recovery, no user data deletion.
+- [ ] **A09 (P1) Comparison UI**
+  - Depends: A08.
+  - Work: A/B same shutter or explicit different-shot label, accessible controls, bounded previews.
+  - Acceptance: No inaccurate original/candidate labels, TalkBack and rotation.
+- [ ] **A10 (P0) Diagnostics export**
+  - Depends: A06,A08.
+  - Work: Versioned report, redaction, explicit opt-in, quota and no user image upload.
+  - Acceptance: Schema tests, offline and malicious replay tests.
+- [ ] **A11 (P0) M4 stress and blind internal review**
+  - Depends: A03,A05,A08,A10.
+  - Work: 100 shots per route, 10min preview, repeated night, lifecycle; internal OEM A/B.
+  - Acceptance: No severe artifact regressions and accepted p95 targets or approved revised targets.
+
+## M5: Competitive qualification and release
+
+- [ ] **Q01 (P0) Preregister comparison**
+  - Depends: A11.
+  - Work: Freeze iPhone model/OS, rivals, strata, samples, endpoints, margins, rating instructions.
+  - Acceptance: Protocol dated before heldout data; hardware access confirmed or blocked.
+- [ ] **Q02 (P0) Acquire controlled set**
+  - Depends: Q01.
+  - Work: Tripod/handheld, matching framing, repeated moving targets, chart and low light; consent.
+  - Acceptance: Complete data provenance; missing cases visible.
+- [ ] **Q03 (P0) Blind review tooling**
+  - Depends: Q02.
+  - Work: Random labels, sRGB color-managed and HDR separate, full view and crops.
+  - Acceptance: Seed and assignment audit, no model labels.
+- [ ] **Q04 (P0) Analyze statistical results**
+  - Depends: Q03.
+  - Work: Scene-cluster confidence intervals, ties, strata, multiple comparisons, artifact rates.
+  - Acceptance: All primary endpoints and failures, no cherry-pick.
+- [ ] **Q05 (P0) License/security gate**
+  - Depends: A11.
+  - Work: Asset provenance, SPDX/SBOM, notices, no restricted weights, offline and archive parser audit.
+  - Acceptance: Review evidence signed off; unknown assets excluded.
+- [ ] **Q06 (P0) Release candidate CI**
+  - Depends: A11.
+  - Work: Pin revision, DS, signatures/checksum, install/update, release notes and rollback.
+  - Acceptance: Separate experimental artifact; no publish until approved.
+- [ ] **Q07 (P0) M5 claim review**
+  - Depends: Q04,Q05,Q06.
+  - Work: Compare reliability/latency/quality against preregistered margins; owner accepts or rejects.
+  - Acceptance: Only claim specific proven wins; if no iPhone evidence say untested.
+- [ ] **Q08 (P1) Migration and merge decision**
+  - Depends: Q07.
+  - Work: Evaluate compatibility, rollback, legacy removal only after approval.
+  - Acceptance: Explicit owner approval and no lost gallery data.
+
+## M6: Deferred extensions (separate approval)
+
+- [ ] **X01 (P1) Ultra HDR**
+  - Depends: Q07.
+  - Work: Produce valid SDR and HDR base pair, gain map and metadata; viewer roundtrip.
+  - Acceptance: Android14+ compatible, SDR fallback, no pseudo-HDR.
+- [ ] **X02 (P1) Front/other lenses**
+  - Depends: Q07.
+  - Work: Probe each camera, calibrate profiles, orientation/mirror and transitions.
+  - Acceptance: Per-lens physical evidence and safe fallback.
+- [ ] **X03 (P2) Pro/DNG UX**
+  - Depends: Q07.
+  - Work: Expose verified manual controls, meaningful DNG metadata, non-destructive export.
+  - Acceptance: Independent reader and no unsupported controls.
+- [ ] **X04 (P2) Multiframe SR**
+  - Depends: Q07.
+  - Work: Subpixel phase coverage, real reconstruction, compare MTF/aliasing vs Lanczos.
+  - Acceptance: Held-out detail gain without generated detail.
+- [ ] **X05 (P2) Optional JPEG restoration**
+  - Depends: Q07.
+  - Work: HVI variants or DarkIR only if licensed, actual gain vs deterministic control, bounded tiles.
+  - Acceptance: Real device memory/time/quality benefit, opt-in, no mandatory ML.
+- [ ] **X06 (P2) Portrait depth**
+  - Depends: Q07.
+  - Work: Explicit mode, depth calibration, hair/occlusions, consent, no identity synthesis.
+  - Acceptance: Subject edge cases, privacy/license review.
+- [ ] **X07 (P2) Video feasibility**
+  - Depends: Q07.
+  - Work: Separate PRD, frame timing, audio sync, stabilization, HDR, thermal and storage.
+  - Acceptance: New ADR and budget; no scope creep in still photo.
+
+## Progress
+
+82 tasks planned, 0 implemented/accepted. Planning docs are not completion of engineering gates. Update this tracker after each reviewed implementation. Use the roadmap and decision log; add tasks when evidence requires, never silently change acceptance criteria.
