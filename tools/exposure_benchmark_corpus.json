@@ -1,0 +1,92 @@
+[
+  {
+    "id": "daylight",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/9/9c/Lake_Zurich_Fresh_Bright_Day_Landscape.jpg",
+    "sha256": "e0c86a502efea645bd61d6ab96cc94efedb30fe0002e52501a1eba36fcc44e32",
+    "title": "Lake Zurich Fresh Bright Day Landscape.jpg",
+    "author": "Aabdul1",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Lake_Zurich_Fresh_Bright_Day_Landscape.jpg",
+    "license": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "changes": "Resized test input, optional synthetic degradation and model enhancement; derivatives under the stated source license."
+  },
+  {
+    "id": "backlit",
+    "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/32/Backlighting_portrait.jpg/1920px-Backlighting_portrait.jpg",
+    "sha256": "d2f57101a50d35072a62a3ded9253b1fb7231a5d8a98c06e855aee1c850ad6b9",
+    "title": "Backlighting portrait.jpg",
+    "author": "Guillermo Carlos Gómez",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Backlighting_portrait.jpg",
+    "license": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "changes": "Resized test input, optional synthetic degradation and model enhancement; derivatives under the stated source license."
+  },
+  {
+    "id": "night",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/a/ad/Dark_room_with_street_light_shining_through_window_%28night_mode_off%29.jpg",
+    "sha256": "20154db40292e0f66a4061457bca70a22cbc8aaccc1b8f167d4500d740e90ad3",
+    "title": "Dark room with street light shining through window (night mode off).jpg",
+    "author": "Almanta",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Dark_room_with_street_light_shining_through_window_(night_mode_off).jpg",
+    "license": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "changes": "Resized test input, optional synthetic degradation and model enhancement; derivatives under the stated source license."
+  },
+  {
+    "id": "low_key",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/a/a1/Street_Light_in_a_Night.jpg",
+    "sha256": "25e9b4a5d237bab5fc02144259f2126a7fe389995c93c247ec697be0dc538bf0",
+    "title": "Street Light in a Night.jpg",
+    "author": "Maje203",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Street_Light_in_a_Night.jpg",
+    "license": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "changes": "Resized test input, optional synthetic degradation and model enhancement; derivatives under the stated source license."
+  },
+  {
+    "id": "indoor",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/5/54/%22BCE_Place%2C_Mixed_Lighting%22_%283985002169%29.jpg",
+    "sha256": "eaf04b58205e132cb39b3b4e4843773a5a68448f786f145e1055fa8b3aecae90",
+    "title": "\"BCE Place, Mixed Lighting\" (3985002169).jpg",
+    "author": "Randolph Croft",
+    "source_page": "https://commons.wikimedia.org/wiki/File:%22BCE_Place%2C_Mixed_Lighting%22_(3985002169).jpg",
+    "license": "https://creativecommons.org/licenses/by/2.0/",
+    "changes": "Resized test input, optional synthetic degradation and model enhancement; derivatives under the stated source license."
+  },
+  {
+    "id": "motion",
+    "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4f/Central_Park_Biking_Motion_Blur_-_Flickr_-_holl7510.jpg/1920px-Central_Park_Biking_Motion_Blur_-_Flickr_-_holl7510.jpg",
+    "sha256": "69e484b090e80c7632a02c1081deaff2de6d7e885a7a729fdb70b84a85286a04",
+    "title": "Central Park Biking Motion Blur - Flickr - holl7510.jpg",
+    "author": "Brian Holland",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Central_Park_Biking_Motion_Blur_-_Flickr_-_holl7510.jpg",
+    "license": "https://creativecommons.org/licenses/by/2.0/",
+    "changes": "Resized test input, optional synthetic degradation and model enhancement; derivatives under the stated source license."
+  },
+  {
+    "id": "portrait_orientation",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/0/0b/Street_sign.jpg",
+    "sha256": "466c82fc872ed9dd78e193766f1da8a04b6a9d236c9037dacc2b6694c20ebd10",
+    "title": "Street sign.jpg",
+    "author": "Zacharie Grossen",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Street_sign.jpg",
+    "license": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "changes": "Resized test input, optional synthetic degradation and model enhancement; derivatives under the stated source license."
+  },
+  {
+    "id": "landscape_orientation",
+    "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5a/Landscape_with_mountain%2C_forest_and_lake_with_reflection.jpg/3840px-Landscape_with_mountain%2C_forest_and_lake_with_reflection.jpg",
+    "sha256": "c35009686a01524de323405f15d51ec57cba82d4d72932a4a7391a568ecb21f2",
+    "title": "Landscape with mountain, forest and lake with reflection.jpg",
+    "author": "Dev Vora",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Landscape_with_mountain%2C_forest_and_lake_with_reflection.jpg",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "changes": "Resized test input, optional synthetic degradation and model enhancement; derivatives under the stated source license."
+  },
+  {
+    "id": "front_camera",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/b/be/Post-OCR_Self-Portrait.jpg",
+    "sha256": "a67c013bd3b414f5c153e42a559f75a36e35dd30e173f764c86890b9994af7b6",
+    "title": "Post-OCR Self-Portrait.jpg",
+    "author": "Formalis",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Post-OCR_Self-Portrait.jpg",
+    "license": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "changes": "Resized test input, optional synthetic degradation and model enhancement; derivatives under the stated source license."
+  }
+]
