@@ -1,6 +1,7 @@
 package com.nous.camera.next.capture
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
@@ -13,12 +14,12 @@ import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
 import com.nous.camera.next.imaging.BufferLedger
+import com.nous.camera.next.imaging.Dimensions
 import com.nous.camera.next.imaging.FrameLease
 import com.nous.camera.next.imaging.MemoryBudget
 import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.abs
 
 internal data class PreviewInfo(val size: Size, val sensorOrientation: Int)
 internal data class CameraUi(val phase: Phase = Phase.CLOSED, val message: String? = null,
@@ -41,6 +42,22 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
     private var reader: ImageReader? = null
     private var surface: Surface? = null
     private var characteristics: CameraCharacteristics? = null
+    private var selectedPlan: CapabilityPlanner.JpegPlan? = null
+
+    private fun resources(): CapabilityPlanner.Resources {
+        val runtime = Runtime.getRuntime()
+        val memory = ActivityManager.MemoryInfo()
+        checkNotNull(app.getSystemService(ActivityManager::class.java)).getMemoryInfo(memory)
+        return CapabilityPlanner.Resources(runtime.maxMemory(),runtime.totalMemory()-runtime.freeMemory(),
+            memory.availMem,memory.threshold,memory.lowMemory)
+    }
+
+    private fun plans(c: CameraCharacteristics, r: CapabilityPlanner.Resources): List<CapabilityPlanner.JpegPlan> {
+        val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return emptyList()
+        val stills = map.getOutputSizes(ImageFormat.JPEG)?.map { Dimensions(it.width,it.height) }.orEmpty()
+        val previews = map.getOutputSizes(SurfaceTexture::class.java)?.map { Dimensions(it.width,it.height) }.orEmpty()
+        return CapabilityPlanner.jpegPlans(stills,previews,r)
+    }
     private var info: PreviewInfo? = null
     private var rotation = 0
     private var saved = 0
@@ -62,6 +79,9 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
             .put("route", "camera2_oem_jpeg").put("saved_count", saved)
             .put("phase", state.phase.name).put("last_failure", state.failure ?: JSONObject.NULL)
             .put("camera_id", state.cameraId ?: JSONObject.NULL)
+            .put("selected_plan", selectedPlan?.let { JSONObject().put("jpeg_width",it.jpeg.width)
+                .put("jpeg_height",it.jpeg.height).put("preview_width",it.preview.width)
+                .put("preview_height",it.preview.height).put("payload_budget_bytes",it.payloadBudget) } ?: JSONObject.NULL)
             .put("dropped_report_rows", droppedReportRows)
             .put("payload_ledger_process_wide", JSONObject().put("retained_bytes", memory.retainedBytes)
                 .put("peak_bytes", memory.peakBytes).put("active", memory.active))
@@ -102,11 +122,16 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
     private fun begin() {
         if (desired == null || disposed || saving) return
         try {
-            val id = manager.cameraIdList.firstOrNull {
-                val c = manager.getCameraCharacteristics(it)
-                c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK &&
-                    c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.JPEG)?.isNotEmpty() == true
-            } ?: error("no_rear_jpeg_camera")
+            val available = resources()
+            val id = manager.cameraIdList.sorted().mapNotNull { id ->
+                val c = runCatching { manager.getCameraCharacteristics(id) }.getOrNull()
+                    ?: return@mapNotNull null
+                if (c.get(CameraCharacteristics.LENS_FACING) != CameraCharacteristics.LENS_FACING_BACK)
+                    return@mapNotNull null
+                val plan = runCatching { plans(c,available).firstOrNull() }.getOrNull()
+                    ?: return@mapNotNull null
+                id to plan
+            }.maxByOrNull { it.second.jpeg.pixels }?.first ?: error("no_admissible_rear_jpeg_plan")
             activeTexture = desired
             message = null
             dispatch(SessionEvent.Open(id))
@@ -185,14 +210,10 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
     @Suppress("DEPRECATION")
     private fun configure(g: Long) {
         val c = checkNotNull(characteristics)
-        val map = checkNotNull(c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP))
-        // Cap initial JPEG size to 16 MP; no RAW admission assumption. Prefer matching preview aspect.
-        val jpeg = checkNotNull(map.getOutputSizes(ImageFormat.JPEG)).filter { it.width.toLong()*it.height <= 16_000_000L }
-            .maxByOrNull { it.width.toLong()*it.height } ?: error("no_bounded_jpeg_size")
-        val preview = checkNotNull(map.getOutputSizes(SurfaceTexture::class.java))
-            .filter { it.width.toLong()*it.height <= 2_100_000L }
-            .minWithOrNull(compareBy<Size> { abs(it.width.toDouble()/it.height - jpeg.width.toDouble()/jpeg.height) }
-                .thenByDescending { it.width.toLong()*it.height }) ?: error("no_bounded_preview")
+        val plan = plans(c,resources()).firstOrNull() ?: error("no_admissible_stream_plan")
+        selectedPlan = plan
+        val jpeg = Size(plan.jpeg.width,plan.jpeg.height)
+        val preview = Size(plan.preview.width,plan.preview.height)
         val texture = checkNotNull(activeTexture)
         texture.setDefaultBufferSize(preview.width, preview.height)
         val p = Surface(texture).also { surface = it }
@@ -265,6 +286,9 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
                 if (!current(g,seq) || source !== reader || pending != null) return
                 val buffer = image.planes.single().buffer
                 val bytes = buffer.remaining()
+                val currentBudget = minOf(checkNotNull(selectedPlan).payloadBudget,resources().payloadBudget)
+                check(bytes > 0 && bytes.toLong() <= currentBudget &&
+                    ledger.snapshot().retainedBytes <= currentBudget - bytes.toLong()) { "jpeg_dynamic_budget_exceeded" }
                 val lease = ledger.allocate(bytes.toLong(),"jpeg-camera") {
                     Payload(ByteArray(bytes).also { buffer.get(it) })
                 } ?: error("jpeg_budget_exceeded")
@@ -343,7 +367,7 @@ internal class JpegCamera(context: Context, private val publish: (CameraUi) -> U
         private val actor = Handler(HandlerThread("lens-next-camera").apply { start() }.looper)
         private val main = Handler(Looper.getMainLooper())
         private val io = Executors.newSingleThreadExecutor()
-        private val ledger = BufferLedger(MemoryBudget(32L*1024*1024))
+        private val ledger = BufferLedger(MemoryBudget(CapabilityPlanner.MAX_JPEG_PAYLOAD))
         // Back camera only. Display rotation is relative to natural orientation.
         internal fun jpegOrientation(sensor: Int, display: Int): Int = (sensor - display + 360) % 360
     }
