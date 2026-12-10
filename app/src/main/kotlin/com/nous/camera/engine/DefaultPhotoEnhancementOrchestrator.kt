@@ -3,6 +3,12 @@ package com.nous.camera.engine
 import android.graphics.Bitmap
 import android.os.SystemClock
 import com.nous.camera.core.model.EnhancementResult
+import com.nous.camera.core.model.OperationType
+import com.nous.camera.core.model.pipeline.QualityValidationOutput
+import com.nous.camera.engine.quality.SafeTonalCurve
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import com.nous.camera.core.model.ProcessingLogFormatter
 import com.nous.camera.core.model.pipeline.EnhancementRouter
 import com.nous.camera.core.model.pipeline.ImageAnalyzer
@@ -54,11 +60,15 @@ class DefaultPhotoEnhancementOrchestrator(
         onStageChanged: (ProcessingStage) -> Unit,
     ): EnhancementResult = enhanceInternal(nativeOriginal, previewOriginal, onStageChanged, rawCapturePayload)
 
+    suspend fun enhanceForBenchmark(nativeOriginal: Bitmap, previewOriginal: Bitmap): EnhancementResult =
+        enhanceInternal(nativeOriginal, previewOriginal, {}, null, collectCandidate = true)
+
     private suspend fun enhanceInternal(
         nativeOriginal: Bitmap,
         previewOriginal: Bitmap,
         onStageChanged: (ProcessingStage) -> Unit,
         rawCapturePayload: RawBurstCaptureController.RawCapturePayload?,
+        collectCandidate: Boolean = false,
     ): EnhancementResult = withContext(Dispatchers.Default) {
         val totalStartMs = SystemClock.elapsedRealtime()
 
@@ -140,60 +150,109 @@ class DefaultPhotoEnhancementOrchestrator(
                 rawResult?.acceleratorLabel?.takeIf { analyzedDiagnosis.hasRawBurst },
                 currentRouterOutput.activeAccelerator,
             ).joinToString(" + ")
-            val firstValidation = qualityValidator.validate(
-                originalBitmap = nativeOriginal,
-                candidateBitmap = currentRouterOutput.enhancedBitmap,
-                diagnosis = analyzedDiagnosis,
-                plan = plan,
-                activeAccelerator = activeAccelerator,
-                totalProcessingMs = elapsedBeforeValidation,
-            )
-            // The safe candidate, not the unchecked result, is used by preview and export.
-            val recommendation = firstValidation.report.recommendedAlpha
-            val rejected = !recommendation.isFinite() || recommendation <= 0f
-            val safetyAlpha = if (rejected) 0f else recommendation.coerceIn(0f, if (firstValidation.report.passed) 1f else 0.5f)
-            val reduced = !rejected && safetyAlpha < 0.999f
-            val safeBitmap = when {
-                rejected -> nativeOriginal.copy(Bitmap.Config.ARGB_8888, false)
-                reduced -> blendForExport(nativeOriginal, firstValidation.validatedBitmap, safetyAlpha)
-                else -> firstValidation.validatedBitmap
+            val benchmarkCandidate = if (collectCandidate) encodeBenchmarkCandidate(currentRouterOutput.enhancedBitmap) else null
+            val candidates = mutableSetOf<Bitmap>()
+            fun rememberBitmap(bitmap: Bitmap): Bitmap = bitmap.also { candidates.add(it) }
+            fun release(bitmap: Bitmap?) {
+                if (bitmap != null && bitmap !== nativeOriginal && bitmap !== ownedRawBitmap &&
+                    bitmap !== currentRouterOutput.enhancedBitmap && !bitmap.isRecycled) bitmap.recycle()
+                candidates.remove(bitmap)
             }
-            val secondValidation = if (reduced) qualityValidator.validate(
-                originalBitmap = nativeOriginal,
-                candidateBitmap = safeBitmap,
-                diagnosis = analyzedDiagnosis,
-                plan = plan,
-                activeAccelerator = activeAccelerator,
-                totalProcessingMs = firstValidation.report.totalProcessingMs,
-            ) else null
-            val secondRejected = secondValidation != null && (!secondValidation.report.passed ||
-                !secondValidation.report.recommendedAlpha.isFinite() || secondValidation.report.recommendedAlpha < 0.999f)
-            val reverted = rejected || secondRejected
-            val finalBitmap = when {
-                secondRejected -> nativeOriginal.copy(Bitmap.Config.ARGB_8888, false)
-                secondValidation != null -> secondValidation.validatedBitmap
-                else -> safeBitmap
+            var latestReport: com.nous.camera.core.model.QualityReport? = null
+            var accepted: QualityValidationOutput? = null
+            var safetyAlpha = 0f
+            var fallbackSelected = false
+            val trialNotes = mutableListOf<String>()
+            suspend fun evaluate(bitmap: Bitmap, label: String, candidatePlan: com.nous.camera.core.model.EnhancementPlan,
+                accelerator: String): QualityValidationOutput {
+                coroutineContext.ensureActive()
+                rememberBitmap(bitmap)
+                val checked = qualityValidator.validate(nativeOriginal, bitmap, analyzedDiagnosis, candidatePlan,
+                    accelerator, (SystemClock.elapsedRealtime() - totalStartMs).coerceAtLeast(1L))
+                rememberBitmap(checked.validatedBitmap)
+                latestReport = checked.report
+                trialNotes += "trial.$label.passed=${checked.report.passed}"
+                trialNotes += checked.report.adjustmentNotes.map { "trial.$label: $it" }
+                return checked
             }
-            val outcomeMap = currentRouterOutput.operationOutcomes.mapValues { (_, status) ->
-                if (reverted && (status == "executed" || status.startsWith("fallback:"))) "reverted:quality_gate" else status
-            }
-            val report = (secondValidation?.report ?: firstValidation.report).copy(
-                passed = !reverted,
-                recommendedAlpha = if (reverted) 0f else safetyAlpha,
-                adjustmentNotes = firstValidation.report.adjustmentNotes + when {
-                    reverted -> listOf("Candidato rejeitado pelo QualityGate; original preservado.")
-                    reduced -> listOf("Intensidade de seguranca aplicada aos pixels antes da exportacao.")
-                    else -> emptyList()
-                },
-                operationOutcomes = outcomeMap,
-                outputMeanRgbDelta = sampledRgbDelta(nativeOriginal, finalBitmap),
-            )
-            val currentValidation = com.nous.camera.core.model.pipeline.QualityValidationOutput(finalBitmap, report)
-            validation = currentValidation
-            listOf(firstValidation.validatedBitmap, currentRouterOutput.enhancedBitmap, safeBitmap, secondValidation?.validatedBitmap)
-                .filterNotNull().distinct().forEach { bitmap ->
-                    if (bitmap !== finalBitmap && bitmap !== nativeOriginal && bitmap !== ownedRawBitmap && !bitmap.isRecycled) bitmap.recycle()
+            fun passes(output: QualityValidationOutput): Boolean = output.report.passed &&
+                output.report.recommendedAlpha.isFinite() && output.report.recommendedAlpha >= 0.999f
+            val candidateBitmap = currentRouterOutput.enhancedBitmap
+            val exposureTypes = setOf(OperationType.EXPOSURE_AND_CCM_RECOVERY, OperationType.NIGHT_RESTORATION)
+            val fallbackOperation = plan.operations.firstOrNull { it.type in exposureTypes }
+            val finalBitmap: Bitmap
+            try {
+                val first = evaluate(candidateBitmap, "neural_1.0", plan, activeAccelerator)
+                if (passes(first)) {
+                    accepted = first
+                    safetyAlpha = 1f
+                } else {
+                    // Use the original router output after its deterministic guards, never feed
+                    // a previously attenuated trial into the next one.
+                    val source = first.validatedBitmap
+                    for (alpha in listOf(0.75f, 0.50f, 0.25f, 0.125f)) {
+                        val trial = blendForExport(nativeOriginal, source, alpha)
+                        val checked = evaluate(trial, "blend_$alpha", plan, activeAccelerator)
+                        if (passes(checked)) {
+                            accepted = checked
+                            safetyAlpha = alpha
+                            if (checked.validatedBitmap !== trial) release(trial)
+                            break
+                        }
+                        release(checked.validatedBitmap)
+                        release(trial)
+                    }
                 }
+                // If the neural candidate cannot pass, try a bounded, non-generative,
+                // hue-preserving tonal correction. Never run this on intentional low-key
+                // scenes, selective portrait-only plans, or RAW-derived input.
+                if (accepted == null && fallbackOperation != null && !analyzedDiagnosis.hasRawBurst &&
+                    !analyzedDiagnosis.isIntentionalLowKeyNight &&
+                    (analyzedDiagnosis.meanLuminance < 0.36f || analyzedDiagnosis.meanLuminance > 0.74f)) {
+                    val fallbackPlan = plan.copy(operations = listOf(fallbackOperation))
+                    for (strength in listOf(0.65f, 0.35f, 0.18f)) {
+                        val trial = makeTonalFallback(nativeOriginal, strength, analyzedDiagnosis.meanLuminance < 0.36f)
+                        val checked = evaluate(trial, "tonal_$strength", fallbackPlan, "Validated photometric curve")
+                        if (passes(checked)) {
+                            accepted = checked
+                            safetyAlpha = strength
+                            fallbackSelected = true
+                            if (checked.validatedBitmap !== trial) release(trial)
+                            break
+                        }
+                        release(checked.validatedBitmap)
+                        release(trial)
+                    }
+                }
+                finalBitmap = accepted?.validatedBitmap ?: nativeOriginal.copy(Bitmap.Config.ARGB_8888, false)
+                val reverted = accepted == null
+                val outcomeMap = currentRouterOutput.operationOutcomes.mapValues { (type, status) ->
+                    when {
+                        fallbackSelected && type == fallbackOperation?.type -> "fallback:validated_photometric_curve"
+                        fallbackSelected || reverted -> if (status == "executed" || status.startsWith("fallback:")) "reverted:quality_gate" else status
+                        else -> status
+                    }
+                }
+                val report = checkNotNull(latestReport).copy(
+                    passed = !reverted,
+                    recommendedAlpha = safetyAlpha,
+                    adjustmentNotes = trialNotes + when {
+                        reverted -> listOf("Nenhuma correcao validada; original preservado.")
+                        fallbackSelected -> listOf("Candidato neural rejeitado; curva fotometrica validada aplicada. Intensidade indica forca da curva.")
+                        safetyAlpha < 0.999f -> listOf("Maior intensidade aprovada na grade de tentativas: $safetyAlpha.")
+                        else -> emptyList()
+                    },
+                    operationOutcomes = outcomeMap,
+                    outputMeanRgbDelta = sampledRgbDelta(nativeOriginal, finalBitmap),
+                )
+                validation = QualityValidationOutput(finalBitmap, report)
+            } finally {
+                val keep = validation?.validatedBitmap
+                (candidates + candidateBitmap).forEach { bitmap ->
+                    if (bitmap !== keep && bitmap !== nativeOriginal && bitmap !== ownedRawBitmap && !bitmap.isRecycled) bitmap.recycle()
+                }
+            }
+            val currentValidation = checkNotNull(validation)
 
             val enhancedPreview = if (plan.isAlreadyBalanced || plan.operations.isEmpty()) {
                 previewOriginal.copy(Bitmap.Config.ARGB_8888, false)
@@ -214,6 +273,7 @@ class DefaultPhotoEnhancementOrchestrator(
                 enhancedPreview = enhancedPreview,
                 nativeOriginal = nativeOriginal,
                 nativeEnhanced = currentValidation.validatedBitmap,
+                benchmarkCandidateJpeg = benchmarkCandidate,
                 processingLog = ProcessingLogFormatter.format(
                     diagnosis = analyzedDiagnosis,
                     plan = plan,
@@ -235,6 +295,31 @@ class DefaultPhotoEnhancementOrchestrator(
                 }
             }
         }
+    }
+
+    private fun encodeBenchmarkCandidate(bitmap: Bitmap): ByteArray? {
+        val scale = minOf(1f, 1024f / maxOf(bitmap.width, bitmap.height))
+        val preview = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).roundToInt().coerceAtLeast(1),
+            (bitmap.height * scale).roundToInt().coerceAtLeast(1), true)
+        return try {
+            ByteArrayOutputStream().use { out ->
+                if (preview.compress(Bitmap.CompressFormat.JPEG, 92, out)) out.toByteArray() else null
+            }
+        } finally { if (preview !== bitmap) preview.recycle() }
+    }
+
+    private suspend fun makeTonalFallback(original: Bitmap, strength: Float, brighten: Boolean): Bitmap {
+        val out = Bitmap.createBitmap(original.width, original.height, Bitmap.Config.ARGB_8888)
+        try {
+            val row = IntArray(original.width)
+            for (y in 0 until original.height) {
+                coroutineContext.ensureActive()
+                original.getPixels(row, 0, original.width, 0, y, original.width, 1)
+                for (x in row.indices) row[x] = SafeTonalCurve.correctPixel(row[x], strength, brighten)
+                out.setPixels(row, 0, original.width, 0, y, original.width, 1)
+            }
+            return out
+        } catch (e: Throwable) { out.recycle(); throw e }
     }
 
     // Sample native pixels, not a smoothed preview. A near-zero delta is not evidence of improvement.
