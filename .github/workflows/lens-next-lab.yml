@@ -1,0 +1,97 @@
+name: Lens Next Lab
+on:
+  push:
+    branches: [lens-next/raw-first]
+    paths:
+      - 'next/**'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+      - 'gradle/**'
+      - 'tools/sync_design_system.py'
+      - '.github/workflows/lens-next-lab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
+  actions: read
+concurrency:
+  group: lens-next-lab-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  lab:
+    if: github.ref == 'refs/heads/lens-next/raw-first'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install SDK
+        run: |
+          set -euo pipefail
+          if ! test -f "$ANDROID_HOME/platforms/android-37/android.jar" && ! test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"; then
+            sdkmanager 'platforms;android-37' || sdkmanager 'platforms;android-37.0'
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - name: Retrieve package read credentials only
+        uses: bitwarden/sm-action@1238aae8fc64b212641190a9227c8a734ab1a793
+        with:
+          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
+          secrets: |
+            9300ad15-148f-474f-8c30-b51c00d62616 > NOUS_PACKAGES_USER
+            4807a9ae-8fec-4657-a718-b51c00d67c13 > NOUS_PACKAGES_TOKEN
+      - name: Verify published NOUS package pin
+        run: python3 tools/sync_design_system.py --verify-pinned
+      - name: Assemble isolated lab and test
+        run: |
+          bash gradlew -PlensNext=true --refresh-dependencies --no-configuration-cache --stacktrace --console=plain :next:testDebugUnitTest :next:lintDebug :next:assembleDebug
+      - name: Verify package and inventory
+        run: |
+          set -euo pipefail
+          apk=next/build/outputs/apk/debug/next-debug.apk
+          test -f "$apk"
+          mkdir -p evidence
+          cp "$apk" "evidence/LensNext-Lab-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}.apk"
+          cp gradle/nous-design-system.lock.json evidence/design-system.json
+          git rev-parse HEAD > evidence/commit.txt
+          apkanalyzer manifest application-id "$apk" | grep -Fx 'com.nous.camera.next'
+          apkanalyzer manifest permissions "$apk" > evidence/permissions.txt
+          if grep -F 'android.permission.INTERNET' evidence/permissions.txt; then
+            echo 'Unexpected INTERNET permission'; exit 1
+          fi
+          unzip -Z1 "$apk" > evidence/apk-files.txt
+          if grep -Ei '\.(onnx|tflite)$|lib(onnxruntime|opencv|tensorflowlite|hdrplus)' evidence/apk-files.txt; then
+            echo 'Unexpected legacy imaging dependency'; exit 1
+          fi
+          apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -n "$apksigner"
+          "$apksigner" verify --print-certs "$apk" > evidence/signing.txt
+          (cd evidence && sha256sum *.apk > SHA256SUMS.txt)
+      - name: Upload experimental APK only
+        uses: actions/upload-artifact@v7
+        with:
+          path: evidence/LensNext-Lab-*.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload checks and provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lens-next-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            evidence/*.txt
+            evidence/*.json
+            next/build/reports/lint-results-debug.*
+            next/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: warn
+          retention-days: 14
