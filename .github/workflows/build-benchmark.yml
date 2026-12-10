@@ -11,13 +11,13 @@ permissions:
   packages: read
   actions: read
 concurrency:
-  group: nous-app-benchmarks
+  group: nous-apk-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   benchmark:
-    uses: felipeolimadev/NOUS-Build-Infrastructure/.github/workflows/lens-pipeline.yml@53e2fed9737a9c05582d790aa34f143c68531620
+    uses: felipeolimadev/NOUS-Build-Infrastructure/.github/workflows/lens-pipeline.yml@ad476e0bce64533ffe43258d178f9ea872ea5556
     with:
-      profile: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'benchmark' }}
+      profile: ${{ inputs.mode }}
       sync: false
     secrets:
       BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
