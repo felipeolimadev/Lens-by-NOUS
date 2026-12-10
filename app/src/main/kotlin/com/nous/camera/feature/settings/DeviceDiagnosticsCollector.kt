@@ -36,7 +36,7 @@ internal object DeviceDiagnosticsCollector {
     ): String = withContext(Dispatchers.IO) {
         val root = JSONObject()
         root.put("schema_version", 2)
-        root.put("pipeline_revision", "auto-poco-p0-memory-v1")
+        root.put("pipeline_revision", com.nous.camera.core.model.PhotonicPipeline.REVISION)
         root.put("app_version", BuildConfig.VERSION_NAME)
         root.put("app_version_code", BuildConfig.VERSION_CODE)
         root.put("device", JSONObject().apply {
