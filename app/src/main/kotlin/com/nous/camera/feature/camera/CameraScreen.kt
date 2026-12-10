@@ -150,7 +150,7 @@ import kotlin.math.roundToInt
  * Tela principal do visor óptico (CameraScreen) integrada ao CameraX,
  * diagnóstico ao vivo em 4 fps e importação via Photo Picker.
  */
-@OptIn(ExperimentalCamera2Interop::class)
+@androidx.annotation.OptIn(markerClass = [ExperimentalCamera2Interop::class])
 @Composable
 fun CameraScreen(
     viewModel: CameraViewModel,
