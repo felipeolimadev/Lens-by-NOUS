@@ -6,6 +6,7 @@ import com.nous.camera.core.model.EnhancementPlan
 import com.nous.camera.core.model.FaceRegion
 import com.nous.camera.core.model.ImageDiagnosis
 import com.nous.camera.core.model.OperationType
+import com.nous.camera.engine.decision.PointAndShootPolicy
 import java.util.Locale
 import com.nous.camera.core.model.QualityReport
 import com.nous.camera.core.model.pipeline.QualityValidationOutput
@@ -260,7 +261,7 @@ class DefaultQualityValidator(
     ): QualityValidationOutput = withContext(Dispatchers.Default) {
         val startMs = SystemClock.elapsedRealtime()
 
-        if (plan.isAlreadyBalanced || plan.operations.isEmpty()) {
+        if ((plan.isAlreadyBalanced || plan.operations.isEmpty()) && candidateBitmap === originalBitmap) {
             return@withContext QualityValidationOutput(
                 validatedBitmap = candidateBitmap,
                 report = QualityReport(
@@ -276,6 +277,10 @@ class DefaultQualityValidator(
             )
         }
 
+        if (originalBitmap.width != candidateBitmap.width || originalBitmap.height != candidateBitmap.height) {
+            return@withContext QualityValidationOutput(candidateBitmap, QualityReport(false, 0f, 0f, false, 0f,
+                listOf("reject:geometry"), totalProcessingMs, activeAccelerator))
+        }
         val notes = mutableListOf<String>()
         var workingBitmap = candidateBitmap
         var modifiedCandidate = false
@@ -360,7 +365,8 @@ class DefaultQualityValidator(
         // Keep LF-SSIM for continuity, but validate intended tone changes with
         // exposure-compensated spatial/detail metrics, not luminance similarity alone.
         val lfSsim = computeLfSsim(proxyPair.origArgb, proxyPair.candArgb, proxyPair.width, proxyPair.height)
-        val metrics = PhotometricQuality.measure(proxyPair.origArgb, proxyPair.candArgb, proxyPair.width, proxyPair.height)
+        val artifactProxy = extract256ProxyPair(originalBitmap, workingBitmap, 512)
+        val metrics = PhotometricQuality.measure(artifactProxy.origArgb, artifactProxy.candArgb, artifactProxy.width, artifactProxy.height)
         val tonal = plan.operations.any { it.type in setOf(
             OperationType.EXPOSURE_AND_CCM_RECOVERY, OperationType.NIGHT_RESTORATION,
             OperationType.PORTRAIT_RELIGHT_AND_FILL, OperationType.ADAPTIVE_PHOTO_RETOUCH,
@@ -383,7 +389,7 @@ class DefaultQualityValidator(
             diagnosis.isIntentionalLowKeyNight -> abs(meanDelta) <= 0.04f
             metrics.sourceMean < 0.36f -> meanDelta >= min(0.004f, metrics.sourceMean * 0.12f) &&
                 metrics.candidateMean <= 0.57f && meanDelta <= 0.26f
-            metrics.sourceMean > 0.74f -> meanDelta <= -0.003f && metrics.candidateMean >= 0.46f
+            PointAndShootPolicy.shouldReduceExposure(diagnosis) -> meanDelta <= -0.003f && metrics.candidateMean >= 0.46f
             else -> abs(meanDelta) <= 0.20f
         }
         val passed = structureOk && sharpnessOk && clippingOk && faceIdentityOk &&
@@ -626,10 +632,10 @@ class DefaultQualityValidator(
         return Pair(isFaceIdentityPreserved(minSimilarity), minSimilarity)
     }
 
-    private fun extract256ProxyPair(original: Bitmap, candidate: Bitmap): ProxyPair {
+    private fun extract256ProxyPair(original: Bitmap, candidate: Bitmap, maxProxySide: Int = SSIM_PROXY_MAX_SIDE): ProxyPair {
         val maxSide = max(original.width, original.height)
-        val scale = if (maxSide > SSIM_PROXY_MAX_SIDE) {
-            SSIM_PROXY_MAX_SIDE.toFloat() / maxSide.toFloat()
+        val scale = if (maxSide > maxProxySide) {
+            maxProxySide.toFloat() / maxSide.toFloat()
         } else {
             1f
         }
