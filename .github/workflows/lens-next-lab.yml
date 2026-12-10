@@ -56,6 +56,24 @@ jobs:
             4807a9ae-8fec-4657-a718-b51c00d67c13 > NOUS_PACKAGES_TOKEN
       - name: Verify published NOUS package pin
         run: python3 tools/sync_design_system.py --verify-pinned
+      - name: Retrieve NOUS signing secrets from Bitwarden
+        uses: bitwarden/sm-action@1238aae8fc64b212641190a9227c8a734ab1a793 # v3
+        with:
+          access_token: ${{ secrets.BWS_ACCESS_TOKEN }}
+          secrets: |
+            7cf9150f-a199-46b0-a602-b51c00d50740 > NOUS_SIGNING_KEYSTORE_BASE64
+            264d5538-e35a-4f86-83db-b51c00d530e9 > NOUS_SIGNING_STORE_PASSWORD
+            6166bf5c-3e93-4597-8e9e-b51c00d553db > NOUS_SIGNING_KEY_ALIAS
+            f6a91f67-e8d2-42a2-a4db-b51c00d581cc > NOUS_SIGNING_KEY_PASSWORD
+            6fe0977c-29d7-4b51-a3db-b51c00d5b7fa > NOUS_SIGNING_SHA256
+            98af6278-4b21-4368-8cf3-b51c00d5caf4 > NOUS_SIGNING_SHA1
+      - name: Prepare and verify unified signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/nous_signing.py prepare "$RUNNER_TEMP/nous-signing"
+          echo "NOUS_SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/nous-signing/key.p12" >> "$GITHUB_ENV"
+          echo "NOUS_SIGNING_KEYSTORE_BASE64=" >> "$GITHUB_ENV"
       - name: Assemble isolated lab and test
         run: |
           bash gradlew -PlensNext=true --refresh-dependencies --no-configuration-cache --stacktrace --console=plain :next:testDebugUnitTest :next:lintDebug :next:assembleDebug
@@ -80,10 +98,18 @@ jobs:
           fi
           apksigner="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
           test -n "$apksigner"
+          python3 tools/nous_signing.py verify "$apk" "$apksigner"
           "$apksigner" verify --print-certs "$apk" > evidence/signing.txt
+          cp "$RUNNER_TEMP/nous-signing/fingerprint" evidence/signer-sha256.txt
           (cd evidence && sha256sum *.apk > SHA256SUMS.txt)
           echo "digest=$(cut -d' ' -f1 evidence/SHA256SUMS.txt)" >> "$GITHUB_OUTPUT"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Remove temporary signing material
+        if: always()
+        shell: bash
+        run: |
+          rm -rf -- "$RUNNER_TEMP/nous-signing"
+          for name in NOUS_SIGNING_KEYSTORE_BASE64 NOUS_SIGNING_STORE_PASSWORD NOUS_SIGNING_KEY_PASSWORD NOUS_SIGNING_KEYSTORE_PATH NOUS_PACKAGES_TOKEN; do echo "$name=" >> "$GITHUB_ENV"; done
       - name: Upload experimental APK only
         id: apk
         uses: actions/upload-artifact@v7
@@ -162,11 +188,15 @@ jobs:
           cp "$apk" "$out/$filename"
           cp "$meta/design-system.json" "$out/design-system.json"
           "$apksigner" verify --print-certs "$apk" > "$out/signing.txt"
+          expected_signer="$(cat "$meta/signer-sha256.txt")"
+          [[ "$expected_signer" =~ ^[0-9a-f]{64}$ ]]
+          actual_signer="$(sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$out/signing.txt" | tr 'A-F' 'a-f')"
+          [[ "$actual_signer" == "$expected_signer" ]]
           (cd "$out" && sha256sum "$filename" > SHA256SUMS.txt)
           jq -n --arg sha "$GITHUB_SHA" --arg apk "$filename" --arg digest "$EXPECTED_DIGEST" \
-            --arg run "$GITHUB_RUN_ID" --arg number "$GITHUB_RUN_NUMBER" --arg attempt "$BUILD_ATTEMPT" \
+            --arg run "$GITHUB_RUN_ID" --arg number "$GITHUB_RUN_NUMBER" --arg attempt "$BUILD_ATTEMPT" --arg signer "$expected_signer" \
             --slurpfile ds "$out/design-system.json" \
-            '{source_sha:$sha,branch:"lens-next/raw-first",application_id:"com.nous.camera.next",apk:$apk,apk_sha256:$digest,run_id:$run,run_number:$number,build_attempt:$attempt,design_system:$ds[0],unit_tests:"passed",lint:"passed",signature:"verified_debug",device_tests:"not run",channel:"experimental"}' > "$out/build-info.json"
+            '{source_sha:$sha,branch:"lens-next/raw-first",application_id:"com.nous.camera.next",apk:$apk,apk_sha256:$digest,run_id:$run,run_number:$number,build_attempt:$attempt,design_system:$ds[0],unit_tests:"passed",lint:"passed",signature:"verified_nous_unified",signer_sha256:$signer,device_tests:"not run",channel:"experimental"}' > "$out/build-info.json"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Release already exists; immutable policy prohibits overwrite"
             exit 1
@@ -180,7 +210,7 @@ jobs:
             "Source: $GITHUB_SHA" \
             "CI: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             'Unit tests, lint, package inventory and APK signature passed. Physical camera tests not run.' \
-            'App ID: com.nous.camera.next. Debug signing may vary between runners; update compatibility is not guaranteed.' \
+            'App ID: com.nous.camera.next. Uses the unified NOUS signer. Older lab builds signed with runner debug keys cannot be upgraded in place.' \
             'Do not uninstall the original Lens. Preserve experimental reports before replacing the lab app.' > "$out/notes.md"
           gh release create "$tag" "$out/$filename" "$out/SHA256SUMS.txt" "$out/signing.txt" "$out/build-info.json" "$out/design-system.json" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lens Next Lab — Build $GITHUB_RUN_NUMBER.$BUILD_ATTEMPT" \
