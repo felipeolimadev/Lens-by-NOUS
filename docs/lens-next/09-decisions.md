@@ -18,5 +18,6 @@ All decisions provisional until validation evidence. Date 2026-12-10.
 | ADR-012 | Temporary next app ID and separate non-publishing CI | user data/signing remain untouched; production migration only by approval |
 | ADR-013 | iPhone 17 Pro first fixed competitor, not claim latest | revise preregistered before collection if other physical model available |
 | ADR-014 | Keep legacy code for comparison until new slice proven; remove obsolete deps from new variant | not destructive rewrite or simultaneous architecture migrations |
+| ADR-015 | NOUS Design System is sole visual authority; missing reusable UI is contributed upstream and consumed via published Maven artifact | Product-specific composition stays in Lens; no local visual fork; upstream visual approval and compatibility required |
 
 For changes add ADR-NNN with context, considered options, evidence, decision, consequences, reversibility and affected tasks. No undocumented threshold changes after heldout lock.
