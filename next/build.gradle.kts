@@ -14,6 +14,13 @@ require(!signingRequired || ciSigningEnabled) { "NOUS unified signing credential
 require(!ciSigningEnabled || file(requireNotNull(ciKeystorePath)).isFile) { "NOUS signing keystore missing" }
 
 
+val nousRun = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toLongOrNull()
+val nousAttempt = providers.environmentVariable("GITHUB_RUN_ATTEMPT").orNull?.toLongOrNull()
+val nousCode = if (nousRun != null && nousAttempt != null) {
+    require(nousRun in 1L..2_099_999L && nousAttempt in 1L..999L)
+    (nousRun * 1000 + nousAttempt).toInt()
+} else 1
+
 android {
     namespace = "com.nous.camera.next"
     compileSdk = 37
@@ -21,8 +28,8 @@ android {
         applicationId = "com.nous.camera.next"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1-m0"
+        versionCode = nousCode
+        versionName = if (nousRun != null) "0.0.1-m0-ci.$nousRun.$nousAttempt" else "0.0.1-m0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }

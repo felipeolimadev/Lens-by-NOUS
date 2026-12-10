@@ -209,6 +209,19 @@ jobs:
             --arg run "$GITHUB_RUN_ID" --arg number "$GITHUB_RUN_NUMBER" --arg attempt "$BUILD_ATTEMPT" --arg signer "$expected_signer" \
             --slurpfile ds "$out/design-system.json" \
             '{source_sha:$sha,branch:"lens-next/raw-first",application_id:"com.nous.camera.next",apk:$apk,apk_sha256:$digest,run_id:$run,run_number:$number,build_attempt:$attempt,design_system:$ds[0],unit_tests:"passed",lint:"passed",signature:"verified_nous_unified",signer_sha256:$signer,device_tests:"not run",channel:"experimental"}' > "$out/build-info.json"
+          "$(dirname "$apksigner")/aapt" dump badging "$out/$filename" > "$out/badging.txt"
+          python3 - "$out" "$filename" "$expected_signer" <<'PY'
+          import hashlib, json, pathlib, re, sys
+          out, apk, signer = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+          badging = (out / "badging.txt").read_text()
+          pkg, code, version = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M).groups()
+          sdk = int(re.search(r"^sdkVersion:'(\d+)'", badging, re.M)[1])
+          assert pkg == "com.nous.camera.next"
+          assert signer == "ef38920d1edc0ac610bc25a12f5acda280dcf36fcc94f7255268f8ab1283f587"
+          with (out / apk).open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          (out / "update.json").write_text(json.dumps(dict(schemaVersion=1, appName="Lens Next", packageName=pkg, versionCode=int(code), versionName=version, minSdk=sdk, apkName=apk, sha256=digest, signingSha256=signer, channel="lens-next/raw-first"), indent=2)+"\n")
+          PY
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Release already exists; immutable policy prohibits overwrite"
             exit 1
@@ -224,12 +237,12 @@ jobs:
             'Unit tests, lint, package inventory and APK signature passed. Physical camera tests not run.' \
             'App ID: com.nous.camera.next. Uses the unified NOUS signer. Older lab builds signed with runner debug keys cannot be upgraded in place.' \
             'Do not uninstall the original Lens. Preserve experimental reports before replacing the lab app.' > "$out/notes.md"
-          gh release create "$tag" "$out/$filename" "$out/SHA256SUMS.txt" "$out/signing.txt" "$out/build-info.json" "$out/design-system.json" \
+          gh release create "$tag" "$out/$filename" "$out/SHA256SUMS.txt" "$out/signing.txt" "$out/build-info.json" "$out/design-system.json" "$out/update.json" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Lens Next Lab — Build $GITHUB_RUN_NUMBER.$BUILD_ATTEMPT" \
             --notes-file "$out/notes.md" --draft --prerelease --latest=false
           # Draft must contain all five expected assets before making it public.
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease | jq -e \
-            --arg apk "$filename" '.isDraft and .isPrerelease and ([.assets[].name] | sort) == ([$apk,"SHA256SUMS.txt","signing.txt","build-info.json","design-system.json"] | sort)'
+            --arg apk "$filename" '.isDraft and .isPrerelease and ([.assets[].name] | sort) == ([$apk,"SHA256SUMS.txt","signing.txt","build-info.json","design-system.json","update.json"] | sort)'
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,tagName | jq -e --arg tag "$tag" '.isPrerelease and (.isDraft | not) and .tagName == $tag'
           echo "Experimental prerelease: https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag" >> "$GITHUB_STEP_SUMMARY"
