@@ -182,6 +182,25 @@ jobs:
           test -n "$apksigner"
           "$apksigner" verify --verbose --print-certs "$out/Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk" > "$out/signing.txt"
           (cd "$out" && sha256sum "Lens-debug-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT.apk" > SHA256SUMS.txt)
+      - name: Collect full lint diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          report=app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if [ -f "$report" ]; then
+            grep -A 4 -E ': Error:|^Lint found' "$report" || true
+          fi
+      - name: Upload lint and unit test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lens-validation-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            app/build/reports/lint-results-debug.*
+            app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+            app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload verified APK
         uses: actions/upload-artifact@v7
         with:
