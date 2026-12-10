@@ -1,8 +1,5 @@
 name: NOUS app benchmarks
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/build-benchmark.yml']
   workflow_dispatch:
     inputs:
       mode:
@@ -18,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   benchmark:
-    uses: felipeolimadev/NOUS-Build-Infrastructure/.github/workflows/lens-pipeline.yml@5ad7f870d023ac2eca13feaaa70a3ab0e61f95e9
+    uses: felipeolimadev/NOUS-Build-Infrastructure/.github/workflows/lens-pipeline.yml@53e2fed9737a9c05582d790aa34f143c68531620
     with:
       profile: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'benchmark' }}
       sync: false

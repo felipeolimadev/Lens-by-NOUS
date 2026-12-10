@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 jobs:
   pipeline:
-    uses: felipeolimadev/NOUS-Build-Infrastructure/.github/workflows/lens-pipeline.yml@5ad7f870d023ac2eca13feaaa70a3ab0e61f95e9
+    uses: felipeolimadev/NOUS-Build-Infrastructure/.github/workflows/lens-pipeline.yml@53e2fed9737a9c05582d790aa34f143c68531620
     with:
       profile: ${{ github.event_name == 'workflow_dispatch' && inputs.profile || 'fast' }}
       sync: ${{ github.event_name == 'workflow_dispatch' && inputs.sync || false }}
