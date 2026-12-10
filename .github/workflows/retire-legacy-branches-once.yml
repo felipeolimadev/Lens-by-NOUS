@@ -1,0 +1,31 @@
+name: Retire five legacy Lens branches (one-time)
+on:
+  push:
+    branches: [lens-next/raw-first]
+    paths: ['.github/workflows/retire-legacy-branches-once.yml']
+permissions:
+  contents: write
+jobs:
+  retire:
+    if: github.repository == 'felipeolimadev/Lens-by-NOUS' && github.ref == 'refs/heads/lens-next/raw-first' && github.event.head_commit.message == 'Retire five legacy Lens branches as authorized by owner'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Delete only explicitly authorized branches, with exact SHA leases
+        shell: bash
+        run: |
+          set -euo pipefail
+          git push --atomic \
+            --force-with-lease=refs/heads/ci/nous-build-pipeline-v2:259c9cac8925438a78b50f07c6b514864699b7f3 \
+            --force-with-lease=refs/heads/feature/point-and-shoot:2542e0ecc0d53b6aa07fb551ead54629b807017d \
+            --force-with-lease=refs/heads/fix/lens-capture-diagnostics:e7e2855beea519e9236bf804598d87931e92c350 \
+            --force-with-lease=refs/heads/fix/point-and-shoot-pipeline:30bd6fd4d0dc77a2ad967a1151f388ea0a9b9708 \
+            --force-with-lease=refs/heads/photonic-p1-quality-gate:1fb0c4d7bba6a6005658d747fd7ca25c0347dde3 \
+            origin \
+            :refs/heads/ci/nous-build-pipeline-v2 \
+            :refs/heads/feature/point-and-shoot \
+            :refs/heads/fix/lens-capture-diagnostics \
+            :refs/heads/fix/point-and-shoot-pipeline \
+            :refs/heads/photonic-p1-quality-gate
+          git ls-remote --heads origin
