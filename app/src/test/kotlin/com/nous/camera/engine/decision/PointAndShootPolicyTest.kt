@@ -66,6 +66,26 @@ class PointAndShootPolicyTest {
             OperationType.MASKED_3D_LUT_GRADING)
     }
 
+    @Test fun wellLitPortraitOnDarkBackdropIsNotGloballyBrightened() {
+        val d = baseline.copy(meanLuminance = 0.25f, p95Luminance = 0.73f,
+            backgroundLuminance = 0.12f, contrastSpan = 0.70f,
+            faces = listOf(FaceRegion(NormalizedRect(0.3f, 0.2f, 0.7f, 0.6f), 0.56f, 0f, 0f)))
+        assertThat(types(d)).containsNoneOf(OperationType.EXPOSURE_AND_CCM_RECOVERY,
+            OperationType.NIGHT_RESTORATION, OperationType.PORTRAIT_RELIGHT_AND_FILL)
+    }
+
+    @Test fun broadOverexposureHasAConsistentDarkeningRoute() {
+        val d = baseline.copy(meanLuminance = 0.70f, p05Luminance = 0.30f, highlightClipRatio = 0.13f)
+        assertThat(PointAndShootPolicy.shouldReduceExposure(d)).isTrue()
+        assertThat(types(d)).contains(OperationType.EXPOSURE_AND_CCM_RECOVERY)
+    }
+
+    @Test fun brightLocalHighlightsAloneDoNotProveGlobalOverexposure() {
+        val d = baseline.copy(meanLuminance = 0.55f, p05Luminance = 0.19f, highlightClipRatio = 0.20f)
+        assertThat(PointAndShootPolicy.shouldReduceExposure(d)).isFalse()
+        assertThat(types(d)).doesNotContain(OperationType.EXPOSURE_AND_CCM_RECOVERY)
+    }
+
     @Test fun auditTrailHasEachOperationExactlyOnce() {
         val d = baseline.copy(hasRawBurst = true, noiseEstimate = 0.035f)
         val p = plan(d)
