@@ -7,6 +7,8 @@ on:
       - '**/*.md'
       - 'docs/**'
   workflow_dispatch:
+  repository_dispatch:
+    types: [nous-design-system-published]
 
 permissions:
   contents: read
@@ -43,11 +45,15 @@ jobs:
           set -euo pipefail
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA" || { echo '::error::main has advanced; run latest workflow'; exit 1; }
           python3 tools/test_sync_design_system_auth.py
-          python3 tools/sync_design_system.py --write --wait-seconds 600
-          git add gradle/nous-design-system.lock.json
-          if ! git diff --cached --quiet; then
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Sync published NOUS Design System'
-            git push origin HEAD:refs/heads/main
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            python3 tools/sync_design_system.py --verify-pinned
+          else
+            python3 tools/sync_design_system.py --write --wait-seconds 0
+            git add gradle/nous-design-system.lock.json
+            if ! git diff --cached --quiet; then
+              git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Sync published NOUS Design System'
+              git push origin HEAD:refs/heads/main
+            fi
           fi
           build_sha="$(git rev-parse HEAD)"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$build_sha"
@@ -115,7 +121,7 @@ jobs:
             9300ad15-148f-474f-8c30-b51c00d62616 > NOUS_PACKAGES_USER
             4807a9ae-8fec-4657-a718-b51c00d67c13 > NOUS_PACKAGES_TOKEN
       - name: Verify published Design System and committed pin
-        run: python3 tools/sync_design_system.py --verify
+        run: python3 tools/sync_design_system.py --verify-pinned
       - name: Retrieve NOUS signing secrets from Bitwarden
         uses: bitwarden/sm-action@f1de238fc00c738c56140796018be9084c2b5d21 # v2
         with:

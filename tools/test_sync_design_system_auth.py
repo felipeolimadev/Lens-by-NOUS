@@ -40,5 +40,32 @@ class SyncAuthTest(unittest.TestCase):
                 sync.resolve()
             self.assertEqual(request.call_count, 3)
 
+class PinnedPublicationTest(unittest.TestCase):
+    def setUp(self):
+        self.pin = {"version": "0.1.0-dev.12.2", "source_sha": "a"*40, "publication_run_id": 123, "publication_run_attempt": 2}
+        self.run = {"id": 123, "run_attempt": 2, "head_sha": "a"*40, "head_branch": "main",
+                    "path": ".github/workflows/publish-dev.yml", "status": "completed",
+                    "conclusion": "success", "run_number": 12}
+
+    def test_verified_pin(self):
+        from unittest.mock import Mock
+        api = Mock(return_value=self.run)
+        request = Mock(return_value=b"<project><version>0.1.0-dev.12.2</version><properties><nous.source.sha>" + b"a"*40 + b"</nous.source.sha></properties></project>")
+        self.assertEqual(sync.verify_pin(self.pin, api, request), self.pin)
+        api.assert_called_once_with("/actions/runs/123/attempts/2", "GitHub API: pinned publication")
+
+    def test_reject_wrong_commit(self):
+        from unittest.mock import Mock
+        self.run["head_sha"] = "b"*40
+        request = Mock()
+        with self.assertRaisesRegex(ValueError, "provenance mismatch"):
+            sync.verify_pin(self.pin, Mock(return_value=self.run), request)
+        request.assert_not_called()
+
+    def test_reject_bad_pom(self):
+        from unittest.mock import Mock
+        with self.assertRaisesRegex(ValueError, "POM provenance mismatch"):
+            sync.verify_pin(self.pin, Mock(return_value=self.run), Mock(return_value=b"<project/>"))
+
 if __name__ == "__main__":
     unittest.main()

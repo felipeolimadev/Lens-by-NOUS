@@ -44,7 +44,7 @@ def credentials():
 class PendingPublication(ValueError):
     pass
 
-def resolve():
+def resolve(pin=None):
     user, token = credentials()
     basic = base64.b64encode((user + ":" + token).encode()).decode()
     def request(url, stage, maven=False):
@@ -77,6 +77,8 @@ def resolve():
                 raise ValueError(f"{stage}: network request failed after 3 attempts") from None
     def api(path, stage):
         return json.loads(request(API + path, stage))
+    if pin is not None:
+        return verify_pin(pin, api, request)
     sha = api("/branches/main", "GitHub API: upstream main")["commit"]["sha"]
     runs = api("/actions/workflows/publish-dev.yml/runs?branch=main&head_sha=" + sha + "&per_page=100", "GitHub API: publication workflow")["workflow_runs"]
     matching = [r for r in runs if r["head_sha"] == sha and r["head_branch"] == "main"]
@@ -104,13 +106,46 @@ def resolve():
     return {"version": version, "source_sha": sha, "publication_run_id": run["id"],
             "publication_run_attempt": run["run_attempt"]}
 
+def verify_pin(pin, api, request):
+    """Verify the committed immutable release without requiring upstream main."""
+    if not isinstance(pin, dict) or set(pin) != {"version", "source_sha", "publication_run_id", "publication_run_attempt"}:
+        raise ValueError("Invalid committed NOUS lock schema")
+    version, sha = pin["version"], pin["source_sha"]
+    run_id, attempt = pin["publication_run_id"], pin["publication_run_attempt"]
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+-dev\.\d+\.\d+", version):
+        raise ValueError("Invalid pinned version")
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("Invalid pinned SHA")
+    if type(run_id) is not int or run_id < 1 or type(attempt) is not int or attempt < 1:
+        raise ValueError("Invalid publication run identity")
+    run = api(f"/actions/runs/{run_id}/attempts/{attempt}", "GitHub API: pinned publication")
+    if (run["id"] != run_id or run["run_attempt"] != attempt or
+        run["head_sha"] != sha or run["head_branch"] != "main" or
+        run["path"] != ".github/workflows/publish-dev.yml" or
+        run["status"] != "completed" or run["conclusion"] != "success" or
+        not version.endswith(f"-dev.{run['run_number']}.{attempt}")):
+        raise ValueError("Pinned publication provenance mismatch")
+    pom = ET.fromstring(request(MAVEN + version + "/designsystem-" + version + ".pom", "Maven: pinned POM", True))
+    source = pom.find("./{*}properties/{*}nous.source.sha")
+    published_version = pom.find("./{*}version")
+    if source is None or source.text != sha or published_version is None or published_version.text != version:
+        raise ValueError("Pinned POM provenance mismatch")
+    return pin
+
 def main():
     parser = argparse.ArgumentParser()
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--write", action="store_true")
     group.add_argument("--verify", action="store_true")
+    group.add_argument("--verify-pinned", action="store_true")
     parser.add_argument("--wait-seconds", type=int, default=120)
     args = parser.parse_args()
+    if args.verify_pinned:
+        if not LOCK.is_file():
+            raise ValueError("Missing committed NOUS lock; run manual synchronization")
+        expected = resolve(json.loads(LOCK.read_text(encoding="utf-8")))
+        print("Verified pinned NOUS " + expected["version"] + " @ " + expected["source_sha"])
+        return
     deadline = time.monotonic() + max(0, args.wait_seconds)
     while True:
         try:
