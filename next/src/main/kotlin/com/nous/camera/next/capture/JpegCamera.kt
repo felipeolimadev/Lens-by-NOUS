@@ -79,8 +79,9 @@ internal class JpegCamera(context: Context, private val guided: GuidedRun? = nul
         runCatching { guided?.event(name,detail) }
     }
     fun guidedPreviewSample(frames: Int, elapsedMs: Long) = actor.post {
-        if (guided != null && elapsedMs > 0) runCatching {
-            guided.event("preview_sample","TextureView updates, not sensor FPS",guided.metrics()
+        val run = guided
+        if (run != null && elapsedMs > 0) runCatching {
+            run.event("preview_sample","TextureView updates, not sensor FPS",run.metrics()
                 .put("updates",frames).put("sample_duration_ms",elapsedMs).put("texture_updates_per_second",frames*1000.0/elapsedMs))
         }
     }
@@ -108,11 +109,12 @@ internal class JpegCamera(context: Context, private val guided: GuidedRun? = nul
         row.put("status", status).put("elapsed_ms", (SystemClock.elapsedRealtimeNanos()-shotStartNs)/1_000_000.0)
         if (completedShots.size >= 200) { completedShots.removeFirst(); droppedReportRows++ }
         completedShots.addLast(row)
-        if (guided != null) {
+        val run = guided
+        if (run != null) {
             val m = ledger.snapshot()
             row.put("payload_ledger_after",JSONObject().put("retained_bytes",m.retainedBytes)
                 .put("peak_bytes",m.peakBytes).put("active",m.active))
-            runCatching { guided.record(row) }
+            runCatching { run.record(row) }
                 .onSuccess { if (status == "saved" && !it) message = "guided_file_invalid" }
                 .onFailure { message = "guided_record_failed" }
         }
@@ -133,11 +135,12 @@ internal class JpegCamera(context: Context, private val guided: GuidedRun? = nul
     fun shutter(displayDegrees: Int, step: String? = null, orientation: String? = null) = actor.post {
         rotation = displayDegrees
         if (!disposed && desired != null && !saving && state.phase == Phase.PREVIEW) {
-            if (guided != null) {
-                val rejected = if (step == null) "guided_step_required" else runCatching { guided.admission(step) }.getOrElse { "guided_state_error" }
+            val run = guided
+            if (run != null) {
+                val rejected = if (step == null) "guided_step_required" else runCatching { run.admission(step) }.getOrElse { "guided_state_error" }
                 if (rejected != null) {
                     message = rejected
-                    runCatching { guided.event("admission_rejected",rejected) }
+                    runCatching { run.event("admission_rejected",rejected) }
                     notifyUi()
                     return@post
                 }
@@ -155,9 +158,10 @@ internal class JpegCamera(context: Context, private val guided: GuidedRun? = nul
     }
 
     private fun notifyUi() {
-        if (guided != null && lastGuidedPhase != state.phase) {
+        val run = guided
+        if (run != null && lastGuidedPhase != state.phase) {
             lastGuidedPhase = state.phase
-            runCatching { guided.event("camera_phase",state.phase.name) }
+            runCatching { run.event("camera_phase",state.phase.name) }
         }
         val snapshot = CameraUi(state.phase, message, saved, info)
         main.post { if (!disposed) publish(snapshot) }
