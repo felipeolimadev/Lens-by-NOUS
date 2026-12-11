@@ -1,6 +1,7 @@
 package com.nous.camera.next.capture
 
 import android.content.ContentValues
+import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
@@ -8,6 +9,21 @@ import java.util.UUID
 
 /** Same-shutter JPEG bytes, no bitmap decode or recompression. IS_PENDING hides incomplete files. */
 internal object JpegStore {
+    // Scoped storage exposes this app's own JPEGs without broad gallery permission.
+    // Restrict the query to our capture directory and generated names.
+    fun photos(context: Context): List<LabPhoto> {
+        val collection=MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val columns=arrayOf(MediaStore.Images.Media._ID,MediaStore.Images.Media.DATE_ADDED)
+        val selection="${MediaStore.Images.Media.RELATIVE_PATH}=? AND ${MediaStore.Images.Media.DISPLAY_NAME} LIKE ? AND ${MediaStore.Images.Media.IS_PENDING}=0 AND ${MediaStore.Images.Media.OWNER_PACKAGE_NAME}=?"
+        return buildList {
+            context.contentResolver.query(collection,columns,selection,
+                arrayOf("Pictures/LensNext/","LensNext_%",context.packageName),
+                "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC")?.use { cursor ->
+                while(cursor.moveToNext()) add(LabPhoto(ContentUris.withAppendedId(collection,cursor.getLong(0)),
+                    "Captura JPEG",cursor.getLong(1)*1000))
+            } ?: error("guided_gallery_unavailable")
+        }
+    }
     fun save(context: Context, bytes: ByteArray): Uri {
         require(bytes.size >= 4 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte())
         val resolver = context.contentResolver

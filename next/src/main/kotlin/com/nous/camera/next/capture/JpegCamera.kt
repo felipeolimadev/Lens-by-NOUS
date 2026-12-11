@@ -371,11 +371,12 @@ internal class JpegCamera(context: Context, private val guided: GuidedRun? = nul
         saving = true
         shot?.put("timestamp_match",true)
         val attempt = shot?.optString("attempt_id")
+        val evidence = shot?.let { JSONObject(it.toString()) }
         io.execute {
             val ok = try {
                 lease.borrow { payload ->
                     if (guided == null) JpegStore.save(app,payload.bytes)
-                    else guided.save(checkNotNull(attempt),payload.bytes)
+                    else guided.save(checkNotNull(attempt),payload.bytes,checkNotNull(evidence))
                 }
                 true
             } catch (_: Exception) { false } finally { lease.close() }

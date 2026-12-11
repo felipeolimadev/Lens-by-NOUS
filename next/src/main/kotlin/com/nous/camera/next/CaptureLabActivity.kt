@@ -29,6 +29,8 @@ import com.felipeserver.nous.designsystem.foundation.NousTheme
 import com.nous.camera.next.capture.CameraUi
 import com.nous.camera.next.capture.JpegCamera
 import com.nous.camera.next.capture.GuidedRun
+import com.nous.camera.next.capture.JpegStore
+import com.nous.camera.next.capture.LabPhoto
 import com.nous.camera.next.capture.Phase
 import com.nous.camera.next.capture.PreviewInfo
 import kotlin.math.min
@@ -75,6 +77,15 @@ class CaptureLabActivity : ComponentActivity() {
                 var exportBusy by remember { mutableStateOf(false) }
                 var exportMessage by remember { mutableStateOf<Int?>(null) }
                 val scope = rememberCoroutineScope()
+                var referencePhotos by remember { mutableStateOf<List<LabPhoto>?>(null) }
+                var referenceError by remember { mutableStateOf(false) }
+                LaunchedEffect(resumed,ui.saved,ui.phase) {
+                    if (guided == null && resumed) {
+                        try { referencePhotos = withContext(Dispatchers.IO) { JpegStore.photos(applicationContext) }; referenceError=false }
+                        catch (c: CancellationException) { throw c }
+                        catch (_: Exception) { referenceError=true }
+                    }
+                }
                 val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
                     val data = report
                     report = null
@@ -145,7 +156,10 @@ class CaptureLabActivity : ComponentActivity() {
                                 else stringResource(R.string.capture_error,message),
                                 style = MaterialTheme.typography.bodySmall)
                         }
-                        Text(stringResource(R.string.capture_count,ui.saved), style = MaterialTheme.typography.labelMedium)
+                        Text(if(referenceError) "Não foi possível ler as fotos salvas." else referencePhotos?.let {
+                            "Fotografias salvas: ${it.size}"
+                        } ?: "Carregando fotos salvas…", style = MaterialTheme.typography.labelMedium)
+                        referencePhotos?.let { LabGallery(it, showRecent = false) }
                         NousButton(onClick = { camera.shutter(rotationDegrees()) },
                             enabled = ui.phase == Phase.PREVIEW, modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.capture_shutter))

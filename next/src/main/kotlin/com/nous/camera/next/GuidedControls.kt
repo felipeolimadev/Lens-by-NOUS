@@ -31,13 +31,12 @@ internal fun GuidedControls(run: GuidedRun, camera: JpegCamera, ui: CameraUi, re
     val orientation = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE)
         "landscape" else "portrait"
     var progress by remember { mutableStateOf<GuidedRun.Progress?>(null) }
-    var revision by remember { mutableIntStateOf(0) }
+    val revision by run.changes.collectAsState()
     var busy by remember { mutableStateOf(false) }
     var autoStress by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(ui.phase,ui.saved,ui.message,revision,resumed) {
-        progress = null
         try { progress = withContext(Dispatchers.IO) { run.progress() } }
         catch (c: CancellationException) { throw c }
         catch (_:Exception) { message = "Não foi possível ler o progresso. Tente reabrir o laboratório." }
@@ -60,7 +59,7 @@ internal fun GuidedControls(run: GuidedRun, camera: JpegCamera, ui: CameraUi, re
         verticalArrangement = Arrangement.spacedBy(NousSpacing.sm)) {
         Text("Use somente cenas sem pessoas, documentos ou dados privados. O ZIP inclui as fotos originais; nada é enviado automaticamente.",
             style = MaterialTheme.typography.bodySmall)
-        Text("JPEG: "+(p?.scenes ?: 0)+"/20 cenas · "+(p?.saved ?: 0)+"/100 capturas · "+(p?.attempts ?: 0)+" tentativas",
+        Text(if (p == null) "Carregando sessão salva…" else "JPEG: ${p.scenes}/20 cenas · ${p.saved}/100 capturas · ${p.attempts} tentativas",
             style = MaterialTheme.typography.titleMedium)
         Text("Estado: "+ui.phase.name,style=MaterialTheme.typography.labelMedium)
         ui.message?.let { Text(if(it=="jpeg_saved") "Foto de teste salva na pasta privada." else "Diagnóstico: "+it,
@@ -89,6 +88,7 @@ internal fun GuidedControls(run: GuidedRun, camera: JpegCamera, ui: CameraUi, re
             NousButton(onClick={camera.shutter(rotation(),"interrupt_extra",orientation)},enabled=ready && !autoStress,
                 style=NousButtonStyle.Secondary,modifier=Modifier.fillMaxWidth()) { Text("Captura extra para testar interrupção") }
         }
+        if (p != null) LabGallery(p.photos, showRecent = true)
         Text("Verificações manuais · "+(p?.checks?.size ?: 0)+"/"+GuidedProtocol.checks.size,
             style=MaterialTheme.typography.titleMedium)
         Text("Execute cada instrução e informe o resultado real. Pode pular se não for possível.",style=MaterialTheme.typography.bodySmall)
@@ -100,7 +100,7 @@ internal fun GuidedControls(run: GuidedRun, camera: JpegCamera, ui: CameraUi, re
                     NousButton(onClick={
                         scope.launch {
                             busy=true
-                            try { withContext(Dispatchers.IO) { run.mark(check.id,value) }; revision++ }
+                            try { withContext(Dispatchers.IO) { run.mark(check.id,value) } }
                             catch(c:CancellationException){throw c}
                             catch(_:Exception){message="Falha ao registrar verificação."}
                             finally{busy=false}

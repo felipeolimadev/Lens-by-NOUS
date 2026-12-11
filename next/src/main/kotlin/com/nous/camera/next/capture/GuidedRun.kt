@@ -3,6 +3,9 @@ package com.nous.camera.next.capture
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.net.Uri
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
 import android.os.Debug
@@ -17,7 +20,7 @@ import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/** Private, version-isolated, resumable diagnostic session. No gallery enumeration or upload. */
+/** Private, resumable diagnostic session. Capture provenance survives APK updates. */
 internal class GuidedRun private constructor(private val app: Context, private val root: File,
     private val versionCode: Long, private val versionName: String) {
     private val rowsDir = File(root,"attempts")
@@ -35,7 +38,8 @@ internal class GuidedRun private constructor(private val app: Context, private v
     }
 
     data class Progress(val saved: Int, val scenes: Int, val attempts: Int, val next: GuidedProtocol.Step?,
-        val checks: Map<String,String>, val bytes: Long)
+        val checks: Map<String,String>, val bytes: Long, val photos: List<LabPhoto>)
+    val changes = revision.asStateFlow()
     private fun read(file: File): JSONObject = JSONObject(AtomicFile(file).readFully().toString(Charsets.UTF_8))
     private fun write(file: File, value: JSONObject) {
         val a = AtomicFile(file)
@@ -44,7 +48,23 @@ internal class GuidedRun private constructor(private val app: Context, private v
         catch (e: Exception) { a.failWrite(stream); throw e }
     }
     private fun rows() = rowsDir.listFiles().orEmpty().filter { it.name.endsWith(".json") }
-        .map { read(it) }.sortedBy { it.optLong("finished_epoch_ms") }
+        .map { file ->
+            val row = read(file)
+            // Pre-save journal is written before the JPEG. Recover only timestamp-matched,
+            // readable originals, never manufacture timing or resource measurements.
+            if (row.optString("status") == "saving" && row.optBoolean("timestamp_match") && linked(row) != null) {
+                inspectJpeg(row)
+                if (row.optBoolean("jpeg_header_readable")) {
+                    row.put("status","saved").put("recovered_after_interruption",true)
+                    write(file,row)
+                }
+            }
+            if (!row.has("capture_version_code")) {
+                row.put("capture_version_code",meta.optLong("version_code"))
+                    .put("capture_version_name",meta.optString("version_name"))
+            }
+            row
+        }.sortedBy { it.optLong("finished_epoch_ms") }
     private fun linked(row: JSONObject): File? {
         val id = row.optString("attempt_id")
         if (!id.matches(ID)) return null
@@ -64,7 +84,35 @@ internal class GuidedRun private constructor(private val app: Context, private v
         val r=rows()
         val saved=saved(r)
         Progress(GuidedProtocol.steps.count { it.id in saved },GuidedProtocol.steps.count { !it.stress && it.id in saved },
-            r.size,GuidedProtocol.next(saved),checkValues(),usedBytes())
+            r.size,GuidedProtocol.next(saved),checkValues(),usedBytes(),gallery(r))
+    }
+    private fun unlinkedPhotos(rows: List<JSONObject>): List<File> {
+        val linkedNames = rows.mapNotNull(::linked).map { it.name }.toSet()
+        return photosDir.listFiles().orEmpty().filter {
+            it.isFile && it.length() > 0 && it.name.endsWith(".jpg") &&
+                ID.matches(it.name.removeSuffix(".jpg")) && it.name !in linkedNames
+        }
+    }
+    private fun gallery(rows: List<JSONObject>): List<LabPhoto> {
+        val current = rows.mapNotNull { row ->
+            linked(row)?.let { file ->
+                val step = row.optString("guided_step")
+                val index = GuidedProtocol.steps.indexOfFirst { it.id == step }
+                val title = if (index >= 0) "Foto ${index+1}" else "Captura extra"
+                LabPhoto(Uri.fromFile(file), title + if (valid(row)) " · verificada" else " · não verificada", file.lastModified())
+            }
+        }
+        val unlinked = unlinkedPhotos(rows).map {
+            LabPhoto(Uri.fromFile(it),"Sem registro técnico",it.lastModified())
+        }
+        // Older, separately isolated runs remain on disk and are visible as archives.
+        // They do not silently contribute to the active protocol or its evidence ZIP.
+        val archived = root.parentFile?.listFiles().orEmpty().filter { it.isDirectory && LEGACY.matches(it.name) }
+            .flatMap { dir -> File(dir,"photos").listFiles().orEmpty().filter { it.isFile && it.length()>0 &&
+                it.name.endsWith(".jpg") && ID.matches(it.name.removeSuffix(".jpg")) }.map {
+                LabPhoto(Uri.fromFile(it),"Arquivo ${dir.name}",it.lastModified())
+            } }
+        return (current + unlinked + archived).sortedByDescending { it.timestamp }
     }
     private fun usedBytes(): Long = photosDir.listFiles().orEmpty().sumOf { it.length() }
     fun admission(step: String): String? = synchronized(lock) {
@@ -78,12 +126,17 @@ internal class GuidedRun private constructor(private val app: Context, private v
             else -> null
         }
     }
-    fun save(attempt: String, bytes: ByteArray) = synchronized(lock) {
+    fun save(attempt: String, bytes: ByteArray, evidence: JSONObject) = synchronized(lock) {
         require(attempt.matches(ID))
         require(bytes.size >= 4 && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte())
         check(usedBytes()+bytes.size <= MAX_BYTES && root.usableSpace >= RESERVE+bytes.size) { "guided_storage_limit" }
         val file=File(photosDir,"$attempt.jpg")
         check(!file.exists())
+        val journal = File(rowsDir,"$attempt.json")
+        check(!journal.exists())
+        evidence.put("status","saving").put("capture_version_code",versionCode)
+            .put("capture_version_name",versionName).put("finished_epoch_ms",System.currentTimeMillis())
+        write(journal,evidence)
         val atomic=AtomicFile(file)
         val stream=atomic.startWrite()
         try { stream.write(bytes); atomic.finishWrite(stream) }
@@ -92,9 +145,17 @@ internal class GuidedRun private constructor(private val app: Context, private v
     fun record(row: JSONObject) = synchronized(lock) {
         val id=row.getString("attempt_id")
         require(id.matches(ID))
-        check(rowsDir.listFiles().orEmpty().count { it.name.endsWith(".json") } < MAX_ATTEMPTS)
+        val destination = File(rowsDir,"$id.json")
+        check(destination.exists() || rowsDir.listFiles().orEmpty().count { it.name.endsWith(".json") } < MAX_ATTEMPTS)
         row.put("finished_epoch_ms",System.currentTimeMillis())
+        row.put("capture_version_code",versionCode).put("capture_version_name",versionName)
         row.put("resources_after",metrics())
+        inspectJpeg(row)
+        write(destination,row)
+        revision.value++
+        valid(row)
+    }
+    private fun inspectJpeg(row: JSONObject) {
         val jpeg=linked(row)
         if(jpeg!=null) {
             val options=BitmapFactory.Options().apply { inJustDecodeBounds=true }
@@ -103,14 +164,13 @@ internal class GuidedRun private constructor(private val app: Context, private v
                 .put("encoded_width",options.outWidth).put("encoded_height",options.outHeight)
             row.put("exif_orientation",runCatching { ExifInterface(jpeg.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION,0) }.getOrDefault(0))
         }
-        write(File(rowsDir,"$id.json"),row)
-        valid(row)
     }
     fun mark(id: String, status: String) = synchronized(lock) {
         require(GuidedProtocol.checks.any { it.id == id } && status in setOf("pass","fail","skipped"))
         val obj=if(checksFile.exists()) read(checksFile) else JSONObject()
         obj.put(id,status)
         write(checksFile,obj)
+        revision.value++
     }
     fun event(name: String, detail: String, sample: JSONObject? = null) = synchronized(lock) {
         val obj=if(eventsFile.exists()) read(eventsFile) else JSONObject().put("events",JSONArray()).put("dropped",0)
@@ -141,7 +201,8 @@ internal class GuidedRun private constructor(private val app: Context, private v
         val p=progress()
         val completedSteps=saved(r)
         val files=r.mapNotNull(::linked)
-        val bytes=files.sumOf { it.length() }
+        val unlinked = unlinkedPhotos(r)
+        val bytes=(files+unlinked).sumOf { it.length() }
         val share=File(app.cacheDir,"guided-share")
         check(share.isDirectory || share.mkdirs())
         check(share.usableSpace > bytes + RESERVE) { "guided_export_storage" }
@@ -150,13 +211,14 @@ internal class GuidedRun private constructor(private val app: Context, private v
         val checks=checkValues()
         val timings=r.filter(::valid).mapNotNull { it.optDouble("elapsed_ms").takeIf { v -> v.isFinite() && v >= 0 } }
         val summary=JSONObject().put("schema","lens-next-guided-validation-v1").put("session",meta)
+            .put("export_version_code",versionCode).put("export_version_name",versionName)
             .put("device",JSONObject().put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL)
                 .put("sdk",Build.VERSION.SDK_INT).put("release",Build.VERSION.RELEASE).put("abis",JSONArray(Build.SUPPORTED_ABIS.toList())))
             .put("captured_scene_steps",p.scenes).put("required_scene_steps",20)
             .put("captured_protocol_steps",p.saved).put("stress_target_total",100)
             .put("attempts",r.size).put("successful_attempts",r.count(::valid))
             .put("failed_or_incomplete_attempts",r.count { !valid(it) })
-            .put("unlinked_photo_count",photosDir.listFiles().orEmpty().count { it.name.endsWith(".jpg") }-files.size)
+            .put("unlinked_photo_count",unlinked.size)
             .put("manual_checks",JSONArray(GuidedProtocol.checks.map { JSONObject().put("id",it.id)
                 .put("instruction",it.instruction).put("status",checks[it.id] ?: "not_tested").put("evidence","user_reported") }))
             .put("protocol",JSONArray(GuidedProtocol.steps.map { JSONObject().put("id",it.id).put("scene",it.scene)
@@ -190,6 +252,7 @@ internal class GuidedRun private constructor(private val app: Context, private v
                 json("attempts.json",JSONArray(r).toString(2))
                 json("lifecycle.json",if(eventsFile.exists()) read(eventsFile).toString(2) else """{"events":[],"dropped":0}""")
                 for (file in files) entry("photos/"+file.name,file.inputStream())
+                for (file in unlinked) entry("unlinked-photos/"+file.name,file.inputStream())
                 json("README.txt","Lens Next guided physical JPEG validation. Photos are original test captures, not gallery scans. Inspect privacy before sharing. Manual checks are self-reported; unsupported and untested routes are explicit.\n")
                 out.putNextEntry(ZipEntry("SHA256SUMS.txt"))
                 out.write((hashes.joinToString("\n")+"\n").toByteArray(Charsets.UTF_8))
@@ -203,6 +266,8 @@ internal class GuidedRun private constructor(private val app: Context, private v
     }
     companion object {
         private val lock=Any()
+        private val revision=MutableStateFlow(0L)
+        private val LEGACY=Regex("v[0-9]+")
         private val ID=Regex("[0-9a-f-]{36}")
         private const val MAX_ATTEMPTS=150
         private const val MAX_BYTES=512L*1024*1024
@@ -212,7 +277,22 @@ internal class GuidedRun private constructor(private val app: Context, private v
             @Suppress("DEPRECATION")
             val info=app.packageManager.getPackageInfo(app.packageName,0)
             val code=info.longVersionCode
-            return GuidedRun(app,File(app.filesDir,"guided-validation/v$code"),code,info.versionName ?: "unknown")
+            return synchronized(lock) {
+                val parent=File(app.filesDir,"guided-validation")
+                check(parent.isDirectory || parent.mkdirs())
+                val active=File(parent,"active-v1")
+                if (!active.exists()) {
+                    val previous=parent.listFiles().orEmpty().filter { dir ->
+                        dir.isDirectory && LEGACY.matches(dir.name) &&
+                            (File(dir,"photos").listFiles().orEmpty().any { it.isFile && it.length()>0 } ||
+                             File(dir,"attempts").listFiles().orEmpty().any { it.name.endsWith(".json") } ||
+                             File(dir,"checks.json").isFile)
+                    }.maxByOrNull { it.name.drop(1).toLongOrNull() ?: 0L }
+                    // Same filesystem, atomic directory move. Never delete another run.
+                    if (previous != null) check(previous.renameTo(active)) { "guided_migration_failed" }
+                }
+                GuidedRun(app,active,code,info.versionName ?: "unknown")
+            }
         }
     }
 }
