@@ -6,9 +6,14 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /** Same-shutter JPEG bytes, no bitmap decode or recompression. IS_PENDING hides incomplete files. */
 internal object JpegStore {
+    private val revision=MutableStateFlow(0L)
+    val changes=revision.asStateFlow()
     // Scoped storage exposes this app's own JPEGs without broad gallery permission.
     // Restrict the query to our capture directory and generated names.
     fun photos(context: Context): List<LabPhoto> {
@@ -42,6 +47,7 @@ internal object JpegStore {
                 put(MediaStore.Images.Media.IS_PENDING, 0)
             }, null, null) == 1)
             published = true
+            revision.update { it+1 }
             return uri
         } finally {
             if (!published) runCatching { resolver.delete(uri, null, null) }

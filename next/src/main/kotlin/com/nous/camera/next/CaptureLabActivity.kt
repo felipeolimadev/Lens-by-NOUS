@@ -79,7 +79,8 @@ class CaptureLabActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 var referencePhotos by remember { mutableStateOf<List<LabPhoto>?>(null) }
                 var referenceError by remember { mutableStateOf(false) }
-                LaunchedEffect(resumed,ui.saved,ui.phase) {
+                val referenceRevision by JpegStore.changes.collectAsState()
+                LaunchedEffect(resumed,ui.saved,ui.phase,referenceRevision) {
                     if (guided == null && resumed) {
                         try { referencePhotos = withContext(Dispatchers.IO) { JpegStore.photos(applicationContext) }; referenceError=false }
                         catch (c: CancellationException) { throw c }

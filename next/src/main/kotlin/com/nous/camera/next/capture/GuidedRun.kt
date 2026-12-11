@@ -141,6 +141,7 @@ internal class GuidedRun private constructor(private val app: Context, private v
         val stream=atomic.startWrite()
         try { stream.write(bytes); atomic.finishWrite(stream) }
         catch(e:Exception) { atomic.failWrite(stream); throw e }
+        revision.value++
     }
     fun record(row: JSONObject) = synchronized(lock) {
         val id=row.getString("attempt_id")
@@ -267,7 +268,7 @@ internal class GuidedRun private constructor(private val app: Context, private v
     companion object {
         private val lock=Any()
         private val revision=MutableStateFlow(0L)
-        private val LEGACY=Regex("v[0-9]+")
+        private val LEGACY=GuidedSessionPaths.legacyName
         private val ID=Regex("[0-9a-f-]{36}")
         private const val MAX_ATTEMPTS=150
         private const val MAX_BYTES=512L*1024*1024
@@ -278,19 +279,7 @@ internal class GuidedRun private constructor(private val app: Context, private v
             val info=app.packageManager.getPackageInfo(app.packageName,0)
             val code=info.longVersionCode
             return synchronized(lock) {
-                val parent=File(app.filesDir,"guided-validation")
-                check(parent.isDirectory || parent.mkdirs())
-                val active=File(parent,"active-v1")
-                if (!active.exists()) {
-                    val previous=parent.listFiles().orEmpty().filter { dir ->
-                        dir.isDirectory && LEGACY.matches(dir.name) &&
-                            (File(dir,"photos").listFiles().orEmpty().any { it.isFile && it.length()>0 } ||
-                             File(dir,"attempts").listFiles().orEmpty().any { it.name.endsWith(".json") } ||
-                             File(dir,"checks.json").isFile)
-                    }.maxByOrNull { it.name.drop(1).toLongOrNull() ?: 0L }
-                    // Same filesystem, atomic directory move. Never delete another run.
-                    if (previous != null) check(previous.renameTo(active)) { "guided_migration_failed" }
-                }
+                val active=GuidedSessionPaths.open(File(app.filesDir,"guided-validation"))
                 GuidedRun(app,active,code,info.versionName ?: "unknown")
             }
         }
