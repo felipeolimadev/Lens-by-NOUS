@@ -1,3 +1,5 @@
+> **Handoff histórico de 03/12/2026.** Não retomar SHA, ambiente ou distribuição antigos. A distribuição atual usa GitHub Releases; consultar AGENTS.md, HEAD, evidências atuais e TODO oficial. Não instalar ou enviar APKs por serviços temporários por causa deste documento.
+
 # Handoff NOUS-Camera | 03/12/2026
 
 Continue a validação do AdaptivePhotoNet no Poco X8 Pro (8 GB). A integração e a compilação estão concluídas. A pergunta em aberto é se a receita melhora selfies em contraluz e outras fotos comuns no aparelho.

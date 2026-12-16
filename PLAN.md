@@ -1,3 +1,5 @@
+> **Plano de origem e referência arquitetural.** Prioridades, tarefas e progresso vigentes estão no [TODO oficial Lens](https://github.com/users/felipeolimadev/projects/1/views/6). Não executar as fases antigas como backlog, nem reativar tecnologias substituídas.
+
 # PLAN.md: Plano de Desenvolvimento e Arquitetura do NOUS-Camera
 
 ## 1. Visão do Produto e Escopo Confirmado
@@ -112,7 +114,7 @@ NOUS-Camera/
 
 ---
 
-## 5. Roadmap Incremental em 6 Fases
+## 5. Histórico do planejamento incremental em 6 fases
 
 ### Fase 1: Fundação, Build e Sistema Visual (`core:designsystem` + `navigation`)
 - Configurar projeto Kotlin + Compose (`compileSdk = 37`, `minSdk = 26`), Version Catalog (`libs.versions.toml`), Hilt, Room, DataStore e `Navigation 3`.

@@ -9,3 +9,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [lens-main-ds-policy-001] [main] **Melhorias:** Atualiza as instruções do consumidor para usar a main oficial do NOUS Design System e versões Maven imutáveis, preservando pins legados até migração deliberada e bloqueando builds cruzados automáticos.
 
 - [nous-coordination-v1] [main] **Infraestrutura:** Adota coordenação obrigatória por Issues privadas do Hub e Project #1; nenhuma alteração funcional ou de distribuição.
+
+- [lens-governance-20261216] [main] **Melhorias:** Centraliza tarefas, identifica planejamento antigo e atualiza regras de CI e distribuição, preservando pipeline fotográfico e dependências.

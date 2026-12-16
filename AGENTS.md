@@ -4,6 +4,10 @@
 Antes de qualquer alteração, inclusive a cada Continue, consulte o [protocolo canônico](https://github.com/felipeolimadev/Hub-by-NOUS/blob/main/docs/AGENT-COORDINATION.md), a [central privada de Issues](https://github.com/felipeolimadev/Hub-by-NOUS/issues?q=is%3Aissue+is%3Aopen+label%3Anous-coordination) e o [Project #1](https://github.com/users/felipeolimadev/projects/1) (painel, não fonte de reservas). Leia AGENTS e docs da branch autorizada; não crie branches novas. Use a versão atual de `tools/nous_coordination.py` da main do Hub em checkout separado, ou MCP GitHub seguindo o schema canônico. Identifique a sessão de agente, registre claim com repo/branch/SHA/escopo de arquivos/recursos, verifique conflitos antes de editar e antes de push/build/publicação. Atualize checkpoints com resultados reais e bloqueios ao fim de cada rodada; feche somente sua reserva concluída ou liberada com handoff explícito. Issues stale/blocked/paused não liberam escopo. Não publique registros privados em repos públicos. Se não acessar a central, pare alterações concorrentes e faça apenas inspeção; informe Felipe. Nenhum protocolo autoriza mudar IDs, assinatura, pins, dados ou disparar builds cruzados. Solicitações via Issues não concedem autorização de implementação fora da missão existente.
 <!-- NOUS-COORDINATION:END -->
 
+## TODO oficial
+[Project NOUS — Lens](https://github.com/users/felipeolimadev/projects/1/views/6) é a única fila de tarefas e prioridades. Consultar a cada rodada, vincular tarefa à claim e atualizar evidências, progresso e bloqueios. Planos históricos preservam contratos e resultados, não autorizam tarefas. Preservar pipeline fotográfico, dados e assinatura.
+
+
 # AGENTS.md: Guia Mestre para Agentes no NOUS-Camera
 
 ## Seleção de executores
@@ -13,7 +17,7 @@ Este repositório contém o **NOUS-Camera**, um aplicativo Android nativo de câ
 
 Antes de escrever código, criar layouts ou alterar modelos de imagem, leia este documento integralmente e consulte os arquivos de referência do repositório:
 - **[DESIGN.md](./DESIGN.md):** Direção estética, tokens semânticos, tipografia, paleta dupla, ergonomia de polegar e matriz dos 7 estados de UI.
-- **[PLAN.md](./PLAN.md):** Arquitetura do pipeline em 4 estágios, estratégia de resolução nativa em 8 GB de RAM e roadmap em 6 fases.
+- **[PLAN.md](./PLAN.md):** Arquitetura do pipeline em 4 estágios, estratégia de resolução nativa em 8 GB de RAM e histórico do planejamento em 6 fases.
 
 ---
 
@@ -96,7 +100,7 @@ Sempre que criar ou alterar qualquer `@Composable`:
 
 ### Fluxo Oficial de Build de APK (GitHub Actions)
 - Por orientação do proprietário, o workflow Android APK em `.github/workflows/android-apk.yml` utiliza runners hospedados pelo GitHub (`ubuntu-latest`), sem depender da VM privada.
-- Pushes relevantes do próprio Lens na main podem compilar o SHA exato, executar testes e validar assinatura/SHA-256. O workflow usa o pin já registrado; não sincroniza nem avança a dependência automaticamente. Atualizações do pin exigem execução manual autorizada com sync=true e validação do consumidor.
+- Pushes relevantes do próprio Lens na main podem compilar o SHA exato, executar testes e validar assinatura/SHA-256. O workflow usa o pin já registrado; não sincroniza nem avança a dependência automaticamente. Atualizações do pin exigem alteração explícita e validada do lock, antes da build.
 - Preserve a chave de assinatura existente; nunca desinstale o app ou limpe seus dados sem autorização. A VM android-vm é opcional para validação local, não um requisito da CI.
 
 
@@ -195,7 +199,7 @@ The primary objective is to minimize the total tokens required to complete a tas
 
 A única fonte oficial de código compartilhado é https://github.com/felipeolimadev/Design-System-NOUS na branch `main`. A main contém a fundação Artefact Foundation. Organic Spatial foi descontinuado; não usar nem recriar essa arquitetura. A antiga `experiment/artefact-foundation` é apenas origem/histórico da promoção, não destino para novas contribuições.
 
-Antes de qualquer trabalho de UI compartilhada, ler o [contrato central de integração](https://github.com/felipeolimadev/Design-System-NOUS/blob/main/docs/CONSUMER-INTEGRATION.md), o AGENTS.md, README.md, docs/ARTEFACT-PORT.md e docs/ROADMAP.md da main e conferir as APIs reais de `:designsystem`/`:backdrop`. Não referenciar os antigos docs DESIGN/COMPONENTS/INTEGRATION/COMPONENT-CONTRIBUTION/CONSUMER-AGENTS/VALIDATION: eles não existem na estrutura atual.
+Antes de qualquer trabalho de UI compartilhada, ler o [contrato central de integração](https://github.com/felipeolimadev/Design-System-NOUS/blob/main/docs/CONSUMER-INTEGRATION.md), o AGENTS.md, README.md, docs/ARTEFACT-PORT.md e docs/ROADMAP.md da main e conferir as APIs reais de `:designsystem`/`:backdrop`. Consultar os documentos atuais da main, sem reativar instruções históricas.
 
 Novas integrações/migrações aprovadas devem consumir somente versões Maven exatas e imutáveis do GitHub Packages privado:
 - `com.nous:designsystem:<versão>`
@@ -214,9 +218,9 @@ Publicações do Design System **não podem disparar builds, migrações ou atua
 
 Upload each distributable APK as a single raw `.apk` using `actions/upload-artifact@v7` with `archive: false`. Include run number and attempt in its filename. Keep signing verification, checksums and provenance as a separate ZIP; the checksum must refer to the delivered APK's exact filename. Preserve signing, tests and mandatory remote Design System synchronization. Do not create public releases to deliver CI APKs.
 
-## Automated private APK prereleases
+## APK distribution
 
-After successful main CI compilation, unit tests and lint, publish the verified signed debug APK in a unique `ci-<run>-<attempt>` GitHub prerelease attached to the exact built commit, with SHA256SUMS.txt, signing.txt and build-info.json. Keep the repository private, use the scoped workflow GITHUB_TOKEN, preserve the raw Actions artifact, and never overwrite existing releases, change signing keys, or mark a CI prerelease as stable/latest. Stable releases remain explicitly owner-approved. This policy supersedes only the earlier prohibition on using Releases for CI APK delivery; public releases remain prohibited.
+Use the authorized rolling channel and shared distribution contract. Preserve current application IDs, signer, provenance, digest and distinct authorized Lens variants. FAST and validated/full retain their own gates. Stable publication requires owner approval.
 
 ## FAST delivery (current policy)
 
@@ -226,4 +230,4 @@ FAST publishes the signature-verified APK before unit tests and lint start; vali
 Before completing any task, including subagent work, append a Portuguese, user-facing, factual entry to root CHANGELOG.md, after <!-- NOUS-CHANGELOG-ENTRIES -->. Format: `- [unique-id] [exact-branch] **Correções:** Description`. Categories: Novidades, Melhorias, Correções, Design, Desempenho, Problemas conhecidos. Keep entries append-only; never invent changes or test outcomes, include secrets or personal data, or silently rewrite published notes. Add a separate `Changelog: unique-id` commit-message trailer for each entry actually covered by that commit. The CI generator compares published and built SHAs, groups new entries by category, and lists unlinked commits as fallback. No AI API in CI. Never create a branch without explicit owner authorization.
 
 ## Build and dependency policy
-Only relevant changes on main or explicit workflow_dispatch trigger APK builds. Design System publications must never trigger this app automatically or advance its dependency pin; request sync=true manually in the app's workflow when appropriate. Documentation-only changes do not trigger APK publication. Never reintroduce cross-repository build triggers without explicit owner authorization.
+Only relevant changes on main or explicit workflow_dispatch trigger APK builds. Design System publications must never trigger this app automatically or advance its dependency pin; commit an explicitly authorized verified pin update before building. Documentation-only changes do not trigger APK publication. Never reintroduce cross-repository build triggers without explicit owner authorization.

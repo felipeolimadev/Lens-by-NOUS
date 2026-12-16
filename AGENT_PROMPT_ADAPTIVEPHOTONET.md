@@ -1,3 +1,5 @@
+> **Registro histórico de pesquisa e implementação.** Não executar este prompt como missão atual; verificar TODO, HEAD e evidências do modelo.
+
 # Prompt de execucao: validar AdaptivePhotoNet no Poco X8 Pro
 
 Voce e o agente de engenharia responsavel por concluir a validacao pratica do AdaptivePhotoNet ja integrado ao NOUS-Camera. Execute o trabalho, nao responda apenas com um plano. Nao redesenhe a arquitetura sem evidencias. Continue a partir do estado descrito abaixo e preserve alteracoes locais existentes.
