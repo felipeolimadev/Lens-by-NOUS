@@ -11,3 +11,5 @@ Registro contínuo de alterações. Entradas novas devem indicar a branch exata 
 - [nous-coordination-v1] [main] **Infraestrutura:** Adota coordenação obrigatória por Issues privadas do Hub e Project #1; nenhuma alteração funcional ou de distribuição.
 
 - [lens-governance-20261216] [main] **Melhorias:** Centraliza tarefas, identifica planejamento antigo e atualiza regras de CI e distribuição, preservando pipeline fotográfico e dependências.
+
+- [lens-immutable-pipeline-20261216] [main] **Melhorias:** Adota workflow de infraestrutura fixado por SHA com verificação de pin imutável e sem escrita de dependências pela CI. Mantém o pin atual e os gates de distribuição.
